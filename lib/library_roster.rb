@@ -94,12 +94,31 @@ class LibraryRoster
     [[from, offered, to], [to, wanted, from]].all? do |owner, key, incoming|
       shift = sessions[key]
       next false unless shift && !shift["closed"]
-      day = key.split("/").first
-      day >= @today && eligible?(incoming, key) &&
+      upcoming_shift?(key) && eligible?(incoming, key) &&
         shift["seats"].any? { |seat| seat["user"] == owner } &&
         shift["seats"].none? { |seat| seat["user"] == incoming } &&
         compatible_pair?(shift["seats"].map { |seat| seat["user"] == owner ? incoming : seat["user"] })
     end
+  end
+
+  def reminder_recipients(key)
+    shift = sessions.fetch(key)
+    return [] if shift["closed"]
+    shift["seats"].filter_map do |seat|
+      id = seat["user"]
+      id if eligible?(id, key) && preference(id)["shift_reminders"]
+    end.uniq - Array(shift["reminded"])
+  end
+
+  def swap_alert_recipients(offer, future_keys)
+    owner, offered = offer.values_at("from", "offered")
+    return [] unless future_keys.include?(offered)
+    future_keys.flat_map do |wanted|
+      sessions.fetch(wanted)["seats"].filter_map do |seat|
+        id = seat["user"]
+        id if id && preference(id)["swap_alerts"] && swap_possible?(owner, offered, id, wanted)
+      end
+    end.uniq
   end
 
   def change(action, actor, can_manage, params)
@@ -126,12 +145,21 @@ class LibraryRoster
       offered = params[:offered]
       raise Discourse::InvalidParameters unless offerable?(actor, offered)
       offer = { "from" => actor, "offered" => offered }
-      offers[SecureRandom.uuid] = offer unless offers.value?(offer)
+      offer["auto_accept"] = false if params[:auto_accept] == "0"
+      unless offers.values.any? { |existing| existing.values_at("from", "offered") == [actor, offered] }
+        offers[SecureRandom.uuid] = offer
+      end
     when "withdraw_offer", "claim_offer"
       offer = offers.fetch(params[:id]) { raise Discourse::InvalidParameters }
       from, offered = offer.values_at("from", "offered")
       if action == "withdraw_offer"
         raise Discourse::InvalidAccess unless actor == from
+      elsif offer["auto_accept"] == false
+        wanted = params[:wanted]
+        raise Discourse::InvalidParameters unless swap_possible?(from, offered, actor, wanted)
+        proposal = { "from" => actor, "offered" => wanted, "to" => from, "wanted" => offered, "offer_id" => params[:id] }
+        swaps[SecureRandom.uuid] = proposal unless swaps.value?(proposal)
+        return
       else
         exchange!(from, offered, actor, params[:wanted])
       end
@@ -182,6 +210,11 @@ class LibraryRoster
       seat = shift["seats"].find { |entry| !entry["user"] }
       raise Discourse::InvalidParameters unless seat && compatible_pair?(shift["seats"].filter_map { |entry| entry["user"] } + [actor])
       seat["user"] = actor
+    when "notification_preferences"
+      raise Discourse::InvalidAccess unless @members.key?(actor)
+      pref = preferences[actor] ||= preference(actor)
+      pref["shift_reminders"] = params[:shift_reminders] == "1"
+      pref["swap_alerts"] = params[:swap_alerts] == "1"
     when "partner_preference"
       raise Discourse::InvalidAccess unless @members.key?(actor)
       mode = params[:partner_mode]
@@ -298,7 +331,7 @@ class LibraryRoster
 
   def offerable?(owner, key)
     shift = sessions[key]
-    @members.key?(owner) && shift && !shift["closed"] && key.split("/").first >= @today &&
+    @members.key?(owner) && shift && !shift["closed"] && upcoming_shift?(key) &&
       shift["seats"].any? { |seat| seat["user"] == owner }
   end
 
@@ -310,7 +343,9 @@ class LibraryRoster
 
   def discard_invalid_swaps
     offers.delete_if { |_, offer| !offerable?(offer["from"], offer["offered"]) }
-    swaps.delete_if { |_, p| !swap_possible?(*p.values_at("from", "offered", "to", "wanted")) }
+    swaps.delete_if do |_, p|
+      (p["offer_id"] && !offers.key?(p["offer_id"])) || !swap_possible?(*p.values_at("from", "offered", "to", "wanted"))
+    end
   end
 
   def assign_new_shifts(keys)

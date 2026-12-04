@@ -114,6 +114,28 @@ class RotationTest < Minitest::Test
     assert_equal [morning, "#{@sat}/Afternoon"], roster.sessions.keys
   end
 
+  def test_trade_requires_both_shifts_to_be_in_the_future
+    morning = "#{@sat}/Morning"
+    afternoon = "#{@sat}/Afternoon"
+    state = { "sessions" => {
+      morning => { "seats" => [{ "user" => "1" }, {}] },
+      afternoon => { "seats" => [{ "user" => "2" }, {}] },
+    } }
+    roster = LibraryRoster.new(state, @users, @sat)
+    roster.change("offer_swap", "2", false, offered: afternoon, auto_accept: "0")
+    offer = roster.offers.keys.first
+    roster.change("claim_offer", "1", false, id: offer, wanted: morning)
+    assert_equal 1, roster.swaps.size
+
+    after_start = LibraryRoster.new(state, @users, @sat, shift_started: ->(key) { key == morning })
+
+    refute after_start.swap_possible?("1", morning, "2", afternoon)
+    refute after_start.swap_possible?("2", afternoon, "1", morning)
+    assert_empty after_start.swaps
+    assert_equal "1", after_start.sessions.fetch(morning)["seats"].first["user"]
+    assert_equal "2", after_start.sessions.fetch(afternoon)["seats"].first["user"]
+  end
+
   def test_open_offer_checks_both_incoming_shifts_and_preserves_partners
     offered = "#{@sat}/Morning"
     wanted = "2026-12-06/Morning"
@@ -131,6 +153,35 @@ class RotationTest < Minitest::Test
     assert_equal %w[5 2], @roster.sessions[offered]["seats"].map { |seat| seat["user"] }
     assert_equal %w[1 6], @roster.sessions[wanted]["seats"].map { |seat| seat["user"] }
     assert_empty @roster.offers
+  end
+
+  def test_open_offer_can_require_approval
+    offered = "#{@sat}/Morning"
+    wanted = "2026-12-06/Morning"
+    before = Marshal.load(Marshal.dump(@roster.sessions))
+
+    @roster.change("offer_swap", "1", false, offered: offered, auto_accept: "0")
+    id = @roster.offers.keys.first
+    2.times { @roster.change("claim_offer", "5", false, id: id, wanted: wanted) }
+
+    assert_equal before, @roster.sessions
+    assert_equal 1, @roster.swaps.size
+
+    @roster.change("accept_swap", "1", false, id: @roster.swaps.keys.first)
+
+    assert_equal %w[5 2], @roster.sessions[offered]["seats"].map { |seat| seat["user"] }
+    assert_equal %w[1 6], @roster.sessions[wanted]["seats"].map { |seat| seat["user"] }
+    assert_empty @roster.offers
+    assert_empty @roster.swaps
+  end
+
+  def test_blocking_destination_invalidates_swap
+    @roster.change("offer_swap", "1", false, offered: "#{@sat}/Morning", auto_accept: "0")
+    @roster.change("claim_offer", "5", false, id: @roster.offers.keys.first, wanted: "2026-12-06/Morning")
+    assert_equal 1, @roster.swaps.size
+    @roster.change("block", "1", false, day: "2026-12-06")
+    assert_empty @roster.swaps
+    assert_equal "1", @roster.sessions["#{@sat}/Morning"]["seats"].first["user"]
   end
 
   def test_partial_block_and_partial_unblock_of_a_whole_day

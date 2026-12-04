@@ -11,7 +11,7 @@
         <%= form_tag endpoint do %>
           <%= hidden_field_tag :operation, "claim_offer" %><%= hidden_field_tag :id, id %>
           <label>Your shift in return <%= select_tag :wanted, options_for_select(matches.map { |k, _| [k.tr("/", " "), k] }), id: "wanted-#{id}" %></label>
-          <button>Claim swap</button>
+          <button><%= offer["auto_accept"] == false ? "Request swap" : "Claim swap" %></button>
         <% end %>
       <% else %><p>No matching shift to trade.</p><% end %>
     <% end %>

@@ -16,13 +16,15 @@
     <% if partner %><p><%= partner["user"] ? "With #{@names[partner["user"]]}" : "Second librarian needed" %></p><% end %>
     <% note = @roster.notes[@roster.week_start(date).iso8601] %>
     <% if note.present? %><p><%= note %></p><% end %>
-    <% available = @my_shifts.reject { |k, _| @roster.offers.value?({ "from" => @actor, "offered" => k }) } %>
+    <% available = @my_shifts.select { |k, _| @roster.upcoming_shift?(k) }.reject { |k, _| @roster.offers.values.any? { |offer| offer.values_at("from", "offered") == [@actor, k] } } %>
     <% if available.any? %>
       <details><summary>Offer a shift for swap</summary>
         <%= form_tag endpoint do %>
           <%= hidden_field_tag :operation, "offer_swap" %>
           <label>Your shift <%= select_tag :offered, options_for_select(available.map { |k, _| [k.tr("/", " "), k] }) %></label>
-          <p>Another librarian can claim this by giving you a shift you’re available for.</p>
+          <%= hidden_field_tag :auto_accept, "0", id: nil %>
+          <label><%= check_box_tag :auto_accept, "1" %> Accept eligible swaps automatically</label>
+          <p>With this on, you can receive any shift you’re available to work. The swap happens immediately. Leave it off to review each request.</p>
           <button>Post open offer</button>
         <% end %>
       </details>
