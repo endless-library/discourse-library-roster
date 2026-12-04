@@ -1,0 +1,5 @@
+en:
+  site_settings:
+    library_roster_group: "Discourse group eligible to mind the library."
+    library_roster_calendar_topic_id: "Topic containing the library [calendar] block."
+    library_roster_timezone: "IANA time zone used for library sessions."

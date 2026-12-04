@@ -1,0 +1,7 @@
+<% shift["seats"].each do |seat| %>
+  <div><%= @names[seat["user"]] || "Coverage needed" %>
+  </div>
+<% end %>
+<% if @roster.upcoming_shift?(key) && !shift["closed"] && @members.key?(@actor) && !@roster.blocked?(@actor, key) && shift["seats"].any? { |s| !s["user"] } && shift["seats"].none? { |s| s["user"] == @actor } %>
+  <%= button_to "Volunteer for this shift", endpoint, params: {operation: "cover", shift: key} %>
+<% end %>

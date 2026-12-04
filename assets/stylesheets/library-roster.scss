@@ -1,0 +1,123 @@
+.el-roster {
+  max-width: 78rem;
+  margin: 2rem auto;
+  padding-inline: 1rem;
+  color: var(--primary);
+
+  &__header, form {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: .65rem 1rem;
+  }
+  &__header { justify-content: space-between; }
+  &__card {
+    margin-block: 1.25rem;
+    padding: 1rem 0;
+    background: var(--secondary);
+    border-top: 1px solid var(--primary-low);
+  }
+  form { margin-block: .8rem; }
+  input, select, textarea, button { font: inherit; max-width: 100%; }
+  button, summary { cursor: pointer; }
+  button {
+    background: var(--secondary);
+    color: var(--primary);
+    border: 1px solid currentColor;
+    padding: .35rem .7rem;
+  }
+  button:hover { background: var(--primary-very-low); }
+  :focus-visible { outline: 3px solid var(--tertiary); outline-offset: 2px; }
+  &__scroll { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; }
+  td, th {
+    padding: .6rem;
+    text-align: start;
+    vertical-align: top;
+    border-bottom: 1px solid var(--primary-low);
+  }
+  th { font-weight: 600; }
+  td > div + div { margin-top: .35rem; }
+  summary, a { color: var(--tertiary); }
+  &__card > summary { font-weight: 600; color: var(--primary); }
+  &__card > h2 { margin-top: 0; }
+  th a { color: inherit; }
+  th a:hover, th[aria-sort="ascending"] a, th[aria-sort="descending"] a { color: var(--tertiary); }
+  pre { max-width: 100%; overflow-x: auto; }
+}
+
+.el-roster {
+  summary small { display: inline-block; margin-inline-start: .5rem; color: var(--primary-medium); }
+  &__choices {
+    border: 0;
+    padding: 0;
+    margin: .8rem 0;
+    legend { font-weight: 600; }
+    form { display: inline-flex; margin: .25rem .125rem .25rem 0; }
+    button { border-radius: 2px; min-height: 2.75rem; }
+    button[aria-pressed="true"] { background: var(--tertiary); color: var(--secondary); border-color: var(--tertiary); }
+  }
+}
+
+.el-roster table[aria-label="Librarian workload"] :is(td, th:not(:first-child)) {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.el-roster__closures {
+  list-style: none;
+  padding: 0;
+  max-width: 34rem;
+
+  li {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: .6rem 0;
+    border-top: 1px solid var(--primary-low);
+  }
+}
+
+.el-roster {
+  input:not([type="checkbox"], [type="radio"], [type="hidden"]), select, textarea, button {
+    box-sizing: border-box;
+    min-height: 2.25rem;
+    border: 1px solid var(--primary-low-mid);
+    border-radius: 2px;
+    padding: .4rem .55rem;
+  }
+
+  &__availability {
+    border-top: 0;
+
+    h2 {
+      margin: 0;
+      padding-block: .55rem;
+      border-bottom: 1px solid var(--primary);
+      font-size: 1rem;
+    }
+
+    details + details { border-top: 1px solid var(--primary-low); }
+
+    summary {
+      padding-block: .75rem;
+      color: var(--primary);
+      font-weight: 600;
+    }
+
+    summary:focus-visible { outline-offset: -2px; }
+    summary small { display: block; margin-inline-start: 0; font-weight: 400; }
+    form:not(.button_to) { display: grid; max-width: 24rem; gap: .5rem; }
+    label { display: grid; gap: .25rem; }
+    form:not(.button_to) button { justify-self: start; }
+  }
+
+  &__choices button[aria-pressed="true"] {
+    background: var(--primary);
+    color: var(--secondary);
+    border-color: var(--primary);
+  }
+
+
+}

@@ -1,0 +1,20 @@
+# frozen_string_literal: true
+# name: discourse-library-roster
+# about: Assign library minding sessions and publish them to a Discourse calendar.
+# version: 0.1.0
+# authors: Endless Library
+
+register_asset "stylesheets/library-roster.scss"
+
+after_initialize do
+  require_relative "lib/library_roster"
+  require_relative "lib/library_roster_import"
+  require_relative "lib/library_roster_store"
+  require_relative "app/controllers/library_roster_controller"
+
+  Discourse::Application.routes.append do
+    post "/library-roster/history" => "library_roster#history"
+    get "/library-roster" => "library_roster#index"
+    post "/library-roster" => "library_roster#update"
+  end
+end

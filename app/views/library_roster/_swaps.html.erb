@@ -1,0 +1,35 @@
+<% if @roster.offers.any? %>
+<section class="el-roster__card"><h2>Open swaps</h2>
+  <% @roster.offers.each do |id, offer| %>
+    <% owner, offered = offer.values_at("from", "offered") %>
+    <h3><%= offered.tr("/", " ") %> · <%= @names[owner] %></h3>
+    <% if owner == @actor %>
+      <%= button_to "Withdraw offer", endpoint, params: { operation: "withdraw_offer", id: id } %>
+    <% else %>
+      <% matches = @my_shifts.select { |k, _| @roster.swap_possible?(owner, offered, @actor, k) } %>
+      <% if matches.any? %>
+        <%= form_tag endpoint do %>
+          <%= hidden_field_tag :operation, "claim_offer" %><%= hidden_field_tag :id, id %>
+          <label>Your shift in return <%= select_tag :wanted, options_for_select(matches.map { |k, _| [k.tr("/", " "), k] }), id: "wanted-#{id}" %></label>
+          <button>Claim swap</button>
+        <% end %>
+      <% else %><p>No matching shift to trade.</p><% end %>
+    <% end %>
+  <% end %>
+</section>
+<% end %>
+<% @roster.swaps.each do |id, proposal| %>
+  <% from, offered, to, wanted = proposal.values_at("from", "offered", "to", "wanted") %>
+  <% next unless [from, to].include?(@actor) %>
+  <section class="el-roster__card">
+    <h2><%= @actor == to ? "Swap request from #{@names[from]}" : "Swap proposed to #{@names[to]}" %></h2>
+    <p>Your shift · <%= (@actor == to ? wanted : offered).tr("/", " ") %></p>
+    <p>You would work · <%= (@actor == to ? offered : wanted).tr("/", " ") %></p>
+    <% if @actor == to %>
+      <%= button_to "Accept swap", endpoint, params: { operation: "accept_swap", id: id } %>
+      <%= button_to "Decline", endpoint, params: { operation: "decline_swap", id: id } %>
+    <% else %>
+      <%= button_to "Withdraw proposal", endpoint, params: { operation: "cancel_swap", id: id } %>
+    <% end %>
+  </section>
+<% end %>

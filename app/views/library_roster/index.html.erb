@@ -1,0 +1,191 @@
+<% content_for :title, "Library minding roster" %>
+<main class="el-roster">
+<header class="el-roster__header"><h1>Library minding roster</h1>
+<%= link_to "Library calendar", @calendar.relative_url %></header>
+<% endpoint = "#{Discourse.base_path}/library-roster" %>
+<% if @members.key?(@actor) %>
+  <%= render partial: "library_roster/swaps", locals: { endpoint: endpoint } %>
+  <% pref = @roster.preference(@actor) %>
+  <section class="el-roster__card"><h2>Your next shift</h2>
+  <% if @my_shifts.any? %>
+    <% key, shift = @my_shifts.first %>
+    <% day, period = key.split("/") %>
+    <% date = Date.iso8601(day) %>
+    <h3><%= date.strftime("%A %d %B %Y") %> · <%= period || "All day" %></h3>
+    <% partner = shift["seats"].find { |seat| seat["user"] != @actor } %>
+    <% if partner %><p><%= partner["user"] ? "With #{@names[partner["user"]]}" : "Second librarian needed" %></p><% end %>
+    <% note = @roster.notes[@roster.week_start(date).iso8601] %>
+    <% if note.present? %><p><%= note %></p><% end %>
+    <% available = @my_shifts.reject { |k, _| @roster.offers.value?({ "from" => @actor, "offered" => k }) } %>
+    <% if available.any? %>
+      <details><summary>Offer a shift for swap</summary>
+        <%= form_tag endpoint do %>
+          <%= hidden_field_tag :operation, "offer_swap" %>
+          <label>Your shift <%= select_tag :offered, options_for_select(available.map { |k, _| [k.tr("/", " "), k] }) %></label>
+          <p>Another librarian can claim this by giving you a shift you’re available for.</p>
+          <button>Post open offer</button>
+        <% end %>
+      </details>
+    <% end %>
+    <% if @my_shifts.size > 1 %>
+      <details><summary>My later shifts (<%= @my_shifts.size - 1 %>)</summary><ul>
+      <% @my_shifts.drop(1).each do |later_key, _| %>
+        <% later_day, later_period = later_key.split("/") %>
+        <li><%= Date.iso8601(later_day).strftime("%a %d %b %Y") %> · <%= later_period || "All day" %></li>
+      <% end %></ul></details>
+    <% end %>
+  <% else %><p><%= @roster.paused?(@actor, @today) ? "You’re opted out." : "No upcoming assignment." %></p><% end %>
+  </section>
+  <section class="el-roster__card el-roster__availability"><h2>My availability</h2>
+  <p><%= @roster.paused?(@actor, @today) ? "You are opted out." : "You are in the rotation." %></p>
+  <details><summary>Time away</summary>
+    <% if pref["out"] %><p>Your previous opt-out is active. Choose dates to set your return.</p><% end %>
+    <% Array(pref["pauses"]).sort.each do |first, last| %>
+      <% next if last < @today %>
+      <%= button_to "Remove #{first} – #{last}", endpoint, params: {operation: "remove_pause", first: first, last: last} %>
+    <% end %>
+    <%= form_tag endpoint do %>
+      <%= hidden_field_tag :operation, "pause" %>
+      <label>From <%= date_field_tag :first, nil, required: true, min: @today %></label>
+      <label>Through <%= date_field_tag :last, nil, required: true, min: @today %></label>
+      <p>Both dates are included. Your bookings in this range open for cover.</p>
+      <button>Save time away</button>
+    <% end %>
+  </details>
+  <details><summary>Unavailable dates</summary>
+  <%= form_tag endpoint do %>
+    <%= hidden_field_tag :operation, "block" %>
+    <label>Unavailable date <input required type="date" name="day" min="<%= @today %>"></label>
+    <label>Time <%= select_tag :period, options_for_select([["Whole day", ""], *LibraryRoster::PERIODS]) %></label>
+    <button>Mark unavailable</button>
+  <% end %>
+  <% pref["away"].sort.select { |day| day >= @today }.each do |day| %>
+    <% date, part = day.split("/") %>
+    <%= form_tag endpoint do %>
+      <%= hidden_field_tag :operation, "unblock" %><%= hidden_field_tag :day, date %>
+      <% if part %><%= hidden_field_tag :period, part %>
+      <% else %><label>Time <%= select_tag :period, options_for_select([["Whole day", ""], *LibraryRoster::PERIODS]) %></label><% end %>
+      <button>Mark available · <%= [date, part].compact.join(" · ") %></button>
+    <% end %>
+  <% end %>
+  </details>
+  <% day_choice = pref["preferred_day"].presence_in(@roster.days) %>
+  <% period_choice = pref["preferred_period"].presence %>
+  <details id="shift-preferences" <%= "open" if params[:panel] == "preferences" %>>
+    <summary>Shift preferences <small><%= [day_choice || "Any day", period_choice || "Either shift"].compact.join(" · ") %></small></summary>
+    <% [["Day", "preferred_day", @roster.days, day_choice, "Any day"], ["Shift", "preferred_period", %w[Morning Afternoon], period_choice, "Either shift"]].each do |label, field, options, current, any| %>
+      <fieldset class="el-roster__choices"><legend><%= label %></legend>
+        <% ([""] + options).each do |value| %>
+          <%= button_to(value.presence || any, endpoint, params: {operation: "preference", field: field, value: value}, aria: {pressed: current.to_s == value}) %>
+        <% end %>
+      </fieldset>
+    <% end %>
+  </details>
+  <details id="review-dates" <%= "open" if params[:panel] == "review" %>>
+    <summary>Confirm availability <small><%= "Checked through #{pref["through"]}" if pref["through"] %></small></summary>
+    <p>Check the calendar and mark any dates you’re unavailable. Then enter the last date you checked.</p>
+    <%= form_tag endpoint do %>
+      <%= hidden_field_tag :operation, "review_dates" %>
+      <label>Last date you checked <%= date_field_tag :through, pref["through"], min: @today, required: true %></label>
+      <button>Save date</button>
+  <% end %></details></section>
+<% end %>
+<% if @can_manage %>
+  <details class="el-roster__card" id="library-closures"<%= " open" if params[:panel] == "closures" %>><summary>Library closures</summary>
+    <%= form_tag endpoint do %>
+      <%= hidden_field_tag :operation, "close_day" %>
+      <label>Closed date <%= date_field_tag :day, nil, required: true, min: @today %></label>
+      <button>Close date</button>
+    <% end %>
+    <p>Closing a date cancels bookings for shifts that have not started.</p>
+    <h3>Upcoming closures</h3>
+    <% dates = @roster.sessions.filter_map { |key, shift| key.split("/").first if shift["closed"] && @roster.upcoming_shift?(key) }.uniq.sort %>
+    <% if dates.empty? %><p>No upcoming closures.</p><% else %>
+      <ul class="el-roster__closures">
+        <% dates.each do |day| %>
+          <% label = Date.iso8601(day).strftime("%A %-d %B %Y") %>
+          <li><time datetime="<%= day %>"><%= label %></time>
+            <%= button_to "Reopen", endpoint, aria: { label: "Reopen #{label}" }, params: {operation: "reopen_day", day: day} %>
+          </li>
+        <% end %>
+      </ul>
+    <% end %>
+  </details>
+  <details class="el-roster__card"><summary>Generate shifts</summary><%= form_tag endpoint do %>
+    <%= hidden_field_tag :operation, "schedule" %>
+    <label>Start date <input required type="date" name="day" min="<%= @today %>"></label>
+    <label>Weeks <input required type="number" name="weeks" min="1" max="52" value="10"></label>
+    <button>Generate shifts</button>
+  <% end %></details>
+<% end %>
+<details class="el-roster__card"<%= " open" unless @members.key?(@actor) %>><summary>Roster table</summary>
+<% if @roster.sessions.empty? %><p>No shifts scheduled.</p><% end %>
+<% if @roster.notes.any? %>
+<div class="el-roster__scroll" tabindex="0" role="region" aria-label="Weekend assignments">
+<% offsets = (0..6).select { |offset| @roster.notes.keys.any? { |week| LibraryRoster::PERIODS.any? { |period| @roster.sessions.key?("#{Date.iso8601(week) + offset}/#{period}") } } } %>
+<% show_notes = @roster.notes.values.any?(&:present?) %>
+<table><thead><tr><th>Week of</th>
+<% offsets.each do |offset| %><% %w[Morning Afternoon].each do |period| %><th><%= Date::ABBR_DAYNAMES[(6 + offset) % 7] %> <%= period %></th><% end %><% end %><% if show_notes %><th>Notes</th><% end %>
+<% if @can_manage %><th>Unavailable</th><% end %></tr></thead><tbody>
+<% @roster.notes.sort.each do |saturday, note| %>
+  <% dates = @roster.dates_for_week(saturday) %>
+  <tr><th scope="row"><%= Date.iso8601(saturday).strftime("%d %b %Y") %></th>
+  <% offsets.each do |offset| %>
+    <% day = (Date.iso8601(saturday) + offset).iso8601 %>
+    <% %w[Morning Afternoon].each do |period| %>
+      <% key = "#{day}/#{period}" %>
+      <% shift = @roster.sessions[key] %>
+      <td><% if !shift %>—<% elsif shift["closed"] %>Library closed<% else %>
+        <%= render partial: "library_roster/seats", locals: {shift: shift, key: key, day: day, endpoint: endpoint} %>
+      <% end %></td>
+    <% end %>
+  <% end %><% if show_notes %><td><%= note %></td><% end %>
+  <% if @can_manage %>
+    <td><% dates.each do |day| %><div><%= day %> · <%= @members.filter_map { |id, name| parts = LibraryRoster::PERIODS.select { |p| @roster.blocked?(id, "#{day}/#{p}") }; parts.length == 2 ? name : "#{name} (#{parts.first})" if parts.any? }.sort.join(", ") %></div><% end %></td>
+  <% end %></tr>
+<% end %></tbody></table></div>
+<% end %></details>
+<% if @can_manage %>
+<details class="el-roster__card"><summary>Import roster history</summary>
+  <%= form_tag "#{endpoint}/history", multipart: true do %>
+    <label>CSV file <input type="file" name="file" accept=".csv,text/csv" required></label>
+    <button>Preview import</button>
+  <% end %>
+  <p>Upload the weekend sheet with Saturday, Sunday and paired Sat Morning through Sun Afternoon columns, or use one row per assignment as below. Use a current librarian username.</p>
+  <pre>date,shift,username
+2026-11-07,Morning,example</pre>
+</details>
+<details id="workload" class="el-roster__card"<%= " open" if params[:sort].present? %>><summary>Librarian workload</summary>
+  <p>All roster dates. Each morning or afternoon counts as one shift.</p>
+  <div class="el-roster__scroll"><table aria-label="Librarian workload">
+    <thead><tr><% @workload_columns.each do |key, label| %>
+      <% active = @sort == key %>
+      <% direction = (active ? !@ascending : key == "name") ? "asc" : "desc" %>
+      <th scope="col" aria-sort="<%= active ? (@ascending ? "ascending" : "descending") : "none" %>">
+        <a href="<%= endpoint %>?sort=<%= key %>&amp;direction=<%= direction %>#workload"><%= label %> <span aria-hidden="true"><%= active ? (@ascending ? "↑" : "↓") : "↕" %></span></a>
+      </th>
+    <% end %></tr></thead>
+    <tbody><% @workload_rows.each do |id, row| %>
+      <tr><th scope="row"><%= @members.fetch(id) %><%= " · Opted out" if @roster.paused?(id, @today) %></th>
+      <td><%= row[:rostered] %></td><td><%= row[:upcoming] %></td></tr>
+    <% end %></tbody>
+  </table></div>
+</details>
+<details class="el-roster__card"><summary>Dates checked</summary>
+<% @members.reject { |id, _| @roster.paused?(id, @today) }.sort_by(&:last).each do |id, name| %>
+  <% through = @roster.preference(id)["through"] %>
+  <p><strong><%= name %></strong> · <%= through.present? ? "Checked through #{through}" : "No date saved" %></p>
+<% end %></details>
+<% end %>
+<% if current_user.admin? %><details class="el-roster__card"><summary>Roster days</summary>
+<%= form_tag endpoint do %>
+  <%= hidden_field_tag :operation, "roster_days" %>
+  <% Date::DAYNAMES.rotate(1).each do |day| %><label><%= check_box_tag "days[]", day, @roster.days.include?(day), id: "roster-day-#{day}" %> <%= day %></label><% end %>
+  <button>Save roster days</button>
+<% end %></details><% end %>
+<% legacy = @roster.sessions.reject { |key, _| key.include?("/") } %>
+<% if legacy.any? %><h2>Previously scheduled all-day sessions</h2>
+<table><tbody><% legacy.sort.each do |day, shift| %><tr><th><%= day %></th><td>
+<%= render partial: "library_roster/seats", locals: {shift: shift, key: day, day: day, endpoint: endpoint} %>
+</td></tr><% end %></tbody></table><% end %>
+</main>

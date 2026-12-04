@@ -1,0 +1,8 @@
+plugins:
+  library_roster_group:
+    default: "librarians"
+  library_roster_calendar_topic_id:
+    default: 0
+    min: 0
+  library_roster_timezone:
+    default: "Australia/Sydney"

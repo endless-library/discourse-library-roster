@@ -1,0 +1,16 @@
+<main class="el-roster">
+  <h1>Preview roster history</h1>
+  <% path = "#{Discourse.base_path}/library-roster" %>
+  <% if @preview.errors.any? %>
+    <p>Correct the CSV and preview it again.</p>
+    <ul><% @preview.errors.first(30).each do |message| %><li><%= message %></li><% end %></ul>
+  <% else %>
+    <p><%= @preview.added %> new assignments · <%= @preview.skipped %> unchanged rows</p>
+    <%= form_tag "#{path}/history" do %>
+      <%= hidden_field_tag :csv, @csv %>
+      <%= hidden_field_tag :commit_import, "yes" %>
+      <button>Import history</button>
+    <% end %>
+  <% end %>
+  <%= link_to "Back to roster", path %>
+</main>

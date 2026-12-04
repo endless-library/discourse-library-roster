@@ -1,0 +1,80 @@
+# frozen_string_literal: true
+
+class LibraryRosterController < ApplicationController
+  skip_before_action :check_xhr, raise: false
+  requires_login
+  prepend_view_path File.expand_path("../views", __dir__)
+  before_action :authorize_roster
+
+  def index
+    _, @roster = LibraryRosterStore.read(@members)
+    @today = Time.find_zone!(SiteSetting.library_roster_timezone).today.iso8601
+    @names = User.where(id: @roster.sessions.values.flat_map { |s| s["seats"].map { |seat| seat["user"] } }.uniq).pluck(:id, :username).to_h.transform_keys(&:to_s)
+    @my_shifts = @roster.sessions.select do |key, shift|
+      key.split("/").first >= @today && shift["seats"].any? { |seat| seat["user"] == @actor }
+    end.sort_by { |key, _| [key.split("/").first, key.end_with?("/Afternoon") ? 1 : 0] }
+    if @can_manage
+      @workload_columns = { "name" => "Librarian", "rostered" => "Total rostered", "upcoming" => "Upcoming" }
+      @sort = @workload_columns.key?(params[:sort]) ? params[:sort] : "rostered"
+      @ascending = params[:direction] == "asc" || (params[:direction].nil? && @sort == "name")
+      @workload_rows = @roster.workload.sort_by { |id, _| [@members.fetch(id).downcase, id.to_i] }
+      if @sort == "name"
+        @workload_rows.reverse! unless @ascending
+      else
+        @workload_rows.sort_by! { |id, row| [row.fetch(@sort.to_sym) * (@ascending ? 1 : -1), @members.fetch(id).downcase, id.to_i] }
+      end
+    end
+    render template: "library_roster/index", layout: "no_ember"
+  end
+
+  def history
+    raise Discourse::InvalidAccess unless @can_manage
+    upload = params[:file]
+    @csv = upload.respond_to?(:read) ? upload.read(1_000_001).to_s.force_encoding("UTF-8") : params[:csv].to_s
+    today = Time.find_zone!(SiteSetting.library_roster_timezone).today.iso8601
+    roster = LibraryRosterStore.read(@members).last
+    @preview = LibraryRosterImport.new(@csv, roster, @members, today)
+    if params[:commit_import] == "yes" && @preview.errors.empty?
+      LibraryRosterStore.update do |current, members|
+        raise Discourse::InvalidAccess unless roster_manager?(members)
+        @preview = LibraryRosterImport.new(@csv, current, members, today)
+        @preview.apply! if @preview.errors.empty?
+      end
+      return redirect_to("#{Discourse.base_path}/library-roster#workload", status: :see_other) if @preview.errors.empty?
+    end
+    render template: "library_roster/history", layout: "no_ember"
+  end
+
+  def update
+    LibraryRosterStore.update do |roster, members|
+      can_manage = roster_manager?(members)
+      raise Discourse::InvalidAccess unless can_manage || members.key?(@actor)
+      if params[:operation] == "roster_days"
+        roster.change_days(params[:days], admin: current_user.admin?)
+      else
+        roster.change(params[:operation], @actor, can_manage, params)
+      end
+    end
+    path = "#{Discourse.base_path}/library-roster"
+    path += "?panel=preferences#shift-preferences" if params[:operation] == "preference"
+    path += "?panel=review#review-dates" if params[:operation] == "review_dates"
+    path += "?panel=closures#library-closures" if %w[close_day reopen_day].include?(params[:operation])
+    redirect_to path, status: :see_other
+  end
+
+  private
+
+  def roster_manager?(members)
+    current_user.admin? || (members.key?(@actor) && current_user.groups.exists?(name: "library-roster"))
+  end
+
+  def authorize_roster
+    @actor = current_user.id.to_s
+    @members = LibraryRosterStore.members
+    @can_manage = roster_manager?(@members)
+    raise Discourse::InvalidAccess unless @can_manage || @members.key?(@actor)
+    @calendar = Topic.find_by(id: SiteSetting.library_roster_calendar_topic_id)
+    raise Discourse::NotFound unless @calendar
+    guardian.ensure_can_see!(@calendar)
+  end
+end
