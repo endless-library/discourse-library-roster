@@ -1,0 +1,24 @@
+# Local environment
+.env
+.env.*
+!.env.example
+
+# Installed dependencies
+/.bundle/
+/vendor/bundle/
+/node_modules/
+
+# Runtime, build and test output
+/log/
+/tmp/
+/pkg/
+/coverage/
+/.rspec_status
+/.rspec-local
+*.log
+
+# Editor and macOS files
+.DS_Store
+/.idea/
+*.swp
+*.swo
