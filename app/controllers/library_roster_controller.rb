@@ -82,7 +82,7 @@ class LibraryRosterController < ApplicationController
       prepare_schedule(LibraryRosterStore.read(@members).last)
     else
       published = false
-      LibraryRosterStore.update do |roster, members|
+      LibraryRosterStore.update(reconcile_calendar: true) do |roster, members|
         raise Discourse::InvalidAccess unless roster_manager?(members)
         prepare_schedule(roster)
         published = @proposed.any? && params[:preview_token] == @preview_token

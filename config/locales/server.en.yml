@@ -3,3 +3,5 @@ en:
     library_roster_group: "Discourse group eligible to mind the library."
     library_roster_calendar_topic_id: "Topic containing the library [calendar] block."
     library_roster_timezone: "IANA time zone used for library sessions."
+    library_roster_morning_hours: "Morning roster event start and finish in local time (HH:MM-HH:MM)."
+    library_roster_afternoon_hours: "Afternoon roster event start and finish in local time (HH:MM-HH:MM)."

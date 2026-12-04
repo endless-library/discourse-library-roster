@@ -10,6 +10,7 @@ RSpec.describe "Library roster" do
 
   before do
     SiteSetting.discourse_events_enabled = true
+    SiteSetting.discourse_post_event_enabled = true
     SiteSetting.library_roster_group = librarians.name
     SiteSetting.library_roster_calendar_topic_id = calendar.topic_id
     librarians.add(librarian)
@@ -67,6 +68,20 @@ RSpec.describe "Library roster" do
     expect(morning.reload.raw).to include("Library closed")
   end
 
+  it "saves availability without resyncing calendar events" do
+    sign_in(admin)
+    publish_schedule
+    expect(response).to have_http_status(:see_other)
+
+    sign_in(librarian)
+    expect(LibraryRosterPersonalEvent).not_to receive(:sync!)
+    post "/library-roster", params: { operation: "review_dates", through: saturday }
+
+    expect(response).to have_http_status(:see_other)
+    roster = LibraryRosterStore.read(LibraryRosterStore.members).last
+    expect(roster.preference(librarian.id.to_s)["through"]).to eq(saturday)
+  end
+
   it "saves a librarian’s pairing and rejects self-pairing or someone outside the group" do
     partner = Fabricate(:user)
     librarians.add(partner)
@@ -83,7 +98,7 @@ RSpec.describe "Library roster" do
     expect(LibraryRosterStore.read(LibraryRosterStore.members).last.preference(librarian.id.to_s)["partner_id"]).to eq(partner.id.to_s)
   end
 
-  it "lets managers roster a guest by name" do
+  it "lets managers roster a guest by name and invite only real accounts to the shift event" do
     sign_in(librarian)
     post "/library-roster", params: { operation: "add_guest", name: "River" }
     expect(response).to have_http_status(:forbidden)
@@ -99,11 +114,90 @@ RSpec.describe "Library roster" do
     post_text = Post.find(shift.fetch("post")).raw
     expect(post_text).to include("River")
     expect(post_text).not_to include("@River")
+    event = DiscourseEvents::Events::Event.find(shift.fetch("event_post"))
+    expect(event.invitees.pluck(:user_id)).to contain_exactly(librarian.id)
     newcomer = Fabricate(:user)
     librarians.add(newcomer)
     post "/library-roster", params: { operation: "link_guest", guest: roster.guests.key("River"), account: newcomer.id }
     expect(response).to have_http_status(:see_other)
-    expect(LibraryRosterStore.read(LibraryRosterStore.members).last.guests).to be_empty
+    expect(event.invitees.pluck(:user_id)).to contain_exactly(librarian.id, newcomer.id)
+  end
+
+  it "keeps shift invitations scoped to the assigned librarians" do
+    2.times { librarians.add(Fabricate(:user)) }
+    sign_in(admin)
+    publish_schedule
+    expect(response).to have_http_status(:see_other)
+
+    shift = LibraryRosterStore.read(LibraryRosterStore.members).last.sessions.fetch("#{saturday}/Morning")
+    event = DiscourseEvents::Events::Event.find(shift.fetch("event_post"))
+    assigned_ids = shift.fetch("seats").filter_map { |seat| seat["user"]&.to_i }
+    expect(event.invitees.pluck(:user_id)).to match_array(assigned_ids)
+    expect(event.raw_invitees).to be_empty
+    expect(event).to be_standalone
+    expect(Notification.where(topic_id: event.post.topic_id, notification_type: Notification.types[:event_invitation])
+      .where.not(user_id: assigned_ids)).to be_empty
+  end
+
+  it "keeps started vacancies closed to volunteers while later shifts can be claimed" do
+    day = saturday
+    sign_in(admin)
+    post "/library-roster", params: { operation: "close_day", day: day }
+    post "/library-roster", params: { operation: "reopen_day", day: day }
+    sign_in(librarian)
+
+    freeze_time(Time.find_zone!("Australia/Sydney").parse("#{day} 11:00").to_time) do
+      post "/library-roster", params: { operation: "cover", shift: "#{day}/Morning" }
+      expect(response).to have_http_status(:bad_request)
+
+      post "/library-roster", params: { operation: "cover", shift: "#{day}/Afternoon" }
+      expect(response).to have_http_status(:see_other)
+    end
+
+    sessions = LibraryRosterStore.read(LibraryRosterStore.members).last.sessions
+    expect(sessions.fetch("#{day}/Morning")["seats"].filter_map { |seat| seat["user"] }).to be_empty
+    expect(sessions.fetch("#{day}/Afternoon")["seats"].filter_map { |seat| seat["user"] }).to eq([librarian.id.to_s])
+  end
+
+  def personal_event_ids(user)
+    sign_in(user)
+    get "/discourse-post-event/events.json", params: { attending_user: user.username }
+    expect(response).to have_http_status(:ok)
+    result = response.parsed_body
+    (result.is_a?(Array) ? result : result.fetch("events")).pluck("id")
+  end
+
+  it "moves the two events between personal calendars on a swap and removes closed shifts" do
+    3.times { librarians.add(Fabricate(:user)) }
+    sign_in(admin)
+    publish_schedule
+    expect(response).to have_http_status(:see_other)
+    roster = LibraryRosterStore.read(LibraryRosterStore.members).last
+    morning_key = "#{saturday}/Morning"
+    afternoon_key = "#{saturday}/Afternoon"
+    morning, afternoon = roster.sessions.values_at(morning_key, afternoon_key)
+    first = User.find(morning.fetch("seats").first.fetch("user"))
+    second = User.find(afternoon.fetch("seats").first.fetch("user"))
+    am_id = morning.fetch("event_post")
+    pm_id = afternoon.fetch("event_post")
+    expect(personal_event_ids(first) & [am_id, pm_id]).to eq([am_id])
+    expect(personal_event_ids(second) & [am_id, pm_id]).to eq([pm_id])
+
+    sign_in(first)
+    post "/library-roster", params: { operation: "offer_swap", offered: morning_key }
+    expect(response).to have_http_status(:see_other)
+    offer = LibraryRosterStore.read(LibraryRosterStore.members).last.offers.keys.fetch(0)
+    sign_in(second)
+    post "/library-roster", params: { operation: "claim_offer", id: offer, wanted: afternoon_key }
+    expect(response).to have_http_status(:see_other)
+    expect(personal_event_ids(first) & [am_id, pm_id]).to eq([pm_id])
+    expect(personal_event_ids(second) & [am_id, pm_id]).to eq([am_id])
+
+    sign_in(admin)
+    post "/library-roster", params: { operation: "close_day", day: saturday }
+    expect(response).to have_http_status(:see_other)
+    expect(personal_event_ids(first) & [am_id, pm_id]).to be_empty
+    expect(personal_event_ids(second) & [am_id, pm_id]).to be_empty
   end
 
   it "lets an ordinary librarian view the roster and rejects their scheduling request" do
