@@ -1,5 +1,8 @@
 # frozen_string_literal: true
 
+require "digest"
+require "json"
+
 class LibraryRosterController < ApplicationController
   skip_before_action :check_xhr, raise: false
   requires_login
@@ -48,6 +51,8 @@ class LibraryRosterController < ApplicationController
   end
 
   def update
+    return schedule if params[:operation] == "schedule"
+
     LibraryRosterStore.update do |roster, members|
       can_manage = roster_manager?(members)
       raise Discourse::InvalidAccess unless can_manage || members.key?(@actor)
@@ -69,6 +74,45 @@ class LibraryRosterController < ApplicationController
   end
 
   private
+
+  def schedule
+    raise Discourse::InvalidAccess unless @can_manage
+
+    if params[:preview_token].blank?
+      prepare_schedule(LibraryRosterStore.read(@members).last)
+    else
+      published = false
+      LibraryRosterStore.update do |roster, members|
+        raise Discourse::InvalidAccess unless roster_manager?(members)
+        prepare_schedule(roster)
+        published = @proposed.any? && params[:preview_token] == @preview_token
+        raise ActiveRecord::Rollback unless published
+      end
+      if published
+        return redirect_to("#{Discourse.base_path}/library-roster?panel=scheduled#roster-table", status: :see_other)
+      end
+      @preview_changed = true
+    end
+
+    render template: "library_roster/schedule", layout: "no_ember"
+  end
+
+  def prepare_schedule(roster)
+    existing = roster.sessions.keys
+    roster.change("schedule", @actor, true, params)
+    assignments = (roster.sessions.keys - existing).to_h do |key|
+      [key, roster.sessions.fetch(key)["seats"].map { |seat| seat["user"] }]
+    end
+    @proposed = assignments.transform_values { |ids| ids.map { |id| roster.members[id] } }
+    dates = @proposed.keys.map { |key| key.split("/").first }.uniq
+    @generated_through = dates.max
+    @unchecked_librarians = roster.members.except(*roster.guests.keys).filter_map do |id, name|
+      through = roster.preference(id)["through"].to_s
+      name if dates.any? { |day| day > through && !roster.paused?(id, day) }
+    end.sort_by(&:downcase)
+    payload = [params[:day], params[:weeks], assignments, @proposed, @unchecked_librarians]
+    @preview_token = Digest::SHA256.hexdigest(JSON.generate(payload))
+  end
 
   def roster_manager?(members)
     current_user.admin? || (members.key?(@actor) && current_user.groups.exists?(name: "library-roster"))

@@ -55,6 +55,7 @@
     <% end %>
   </details>
   <details><summary>Unavailable dates</summary>
+  <p>If you mark a booked shift unavailable, your place opens for cover.</p>
   <%= form_tag endpoint do %>
     <%= hidden_field_tag :operation, "block" %>
     <label>Unavailable date <input required type="date" name="day" min="<%= @today %>"></label>
@@ -127,10 +128,10 @@
     <%= hidden_field_tag :operation, "schedule" %>
     <label>Start date <input required type="date" name="day" min="<%= @today %>"></label>
     <label>Weeks <input required type="number" name="weeks" min="1" max="52" value="10"></label>
-    <button>Generate shifts</button>
+    <button>Preview shifts</button>
   <% end %></details>
 <% end %>
-<details class="el-roster__card"<%= " open" unless @members.key?(@actor) %>><summary>Roster table</summary>
+<details id="roster-table" class="el-roster__card"<%= " open" if !@members.key?(@actor) || params[:panel] == "scheduled" %>><summary>Roster table</summary>
 <% if @roster.sessions.empty? %><p>No shifts scheduled.</p><% end %>
 <% if @roster.notes.any? %>
 <div class="el-roster__scroll" tabindex="0" role="region" aria-label="Weekend assignments">

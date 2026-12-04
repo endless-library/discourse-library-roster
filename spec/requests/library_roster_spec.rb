@@ -17,12 +17,43 @@ RSpec.describe "Library roster" do
 
   let(:saturday) { Time.find_zone!("Australia/Sydney").today.next_occurring(:saturday).iso8601 }
 
+  def preview_schedule
+    post "/library-roster", params: { operation: "schedule", day: saturday, weeks: 1 }
+    expect(response).to have_http_status(:ok)
+    Nokogiri::HTML5(response.body).at_css('input[name="preview_token"]')&.[]("value")
+  end
+
+  def publish_schedule(token = preview_schedule)
+    expect(token).to be_present
+    post "/library-roster", params: {
+      operation: "schedule", day: saturday, weeks: 1, preview_token: token,
+    }
+  end
+
+  it "publishes only after a manager reviews the current assignments" do
+    sign_in(admin)
+    token = preview_schedule
+    expect(response.body).to include("Proposed shifts", librarian.username, "Availability still to check")
+    expect(LibraryRosterStore.read(LibraryRosterStore.members).last.sessions).to be_empty
+
+    post "/library-roster", params: { operation: "close_day", day: saturday }
+    publish_schedule(token)
+    expect(response).to have_http_status(:ok)
+    expect(response.body).to include("The roster changed")
+    expect(LibraryRosterStore.read(LibraryRosterStore.members).last.sessions.size).to eq(2)
+
+    replacement = Nokogiri::HTML5(response.body).at_css('input[name="preview_token"]')["value"]
+    publish_schedule(replacement)
+    expect(response).to have_http_status(:see_other)
+    expect(LibraryRosterStore.read(LibraryRosterStore.members).last.sessions.size).to eq(4)
+  end
+
   it "renders the roster, persists assignments and revises the same calendar reply on closure" do
     sign_in(admin)
     get "/library-roster"
     expect(response).to have_http_status(:ok)
 
-    post "/library-roster", params: { operation: "schedule", day: saturday, weeks: 1 }
+    publish_schedule
     expect(response).to have_http_status(:see_other)
     sessions = LibraryRosterStore.read(LibraryRosterStore.members).last.sessions
     expect(sessions.size).to eq(4)
@@ -62,7 +93,7 @@ RSpec.describe "Library roster" do
     get "/library-roster", params: { panel: "guests" }
     expect(response).to have_http_status(:ok)
     expect(response.body).to include("River")
-    post "/library-roster", params: { operation: "schedule", day: saturday, weeks: 1 }
+    publish_schedule
     roster = LibraryRosterStore.read(LibraryRosterStore.members).last
     shift = roster.sessions.fetch("#{saturday}/Morning")
     post_text = Post.find(shift.fetch("post")).raw
