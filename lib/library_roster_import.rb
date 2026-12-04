@@ -10,7 +10,7 @@ class LibraryRosterImport
 
   def initialize(text, roster, members, today)
     @roster = roster
-    @names = members.to_h { |id, name| [name.downcase, id] }
+    @names = members.keys.group_by { |id| members.fetch(id).downcase }
     @today = today
     @changes = {}
     @errors = []
@@ -85,8 +85,10 @@ class LibraryRosterImport
     raise Invalid, "Use a past date in YYYY-MM-DD format." unless date.iso8601 == day && day < @today
     period = period.capitalize
     raise Invalid, "Shift must be Morning or Afternoon." unless LibraryRoster::PERIODS.include?(period)
-    id = @names[username.downcase]
-    raise Invalid, "Unknown librarian username #{username.inspect}." unless id
+    matches = @names[username.downcase]
+    raise Invalid, "Unknown librarian username #{username.inspect}." unless matches
+    raise Invalid, "More than one volunteer uses #{username.inspect}. Link the guest to their account or use a distinct roster name." unless matches.one?
+    id = matches.first
     key = "#{day}/#{period}"
     raise Invalid, "An all-day record already exists for #{day}." if @roster.sessions.key?(day)
     shift = @changes[key] ||= begin

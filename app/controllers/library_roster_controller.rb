@@ -8,8 +8,10 @@ class LibraryRosterController < ApplicationController
 
   def index
     _, @roster = LibraryRosterStore.read(@members)
+    @members = @roster.members
     @today = Time.find_zone!(SiteSetting.library_roster_timezone).today.iso8601
-    @names = User.where(id: @roster.sessions.values.flat_map { |s| s["seats"].map { |seat| seat["user"] } }.uniq).pluck(:id, :username).to_h.transform_keys(&:to_s)
+    ids = @roster.sessions.values.flat_map { |s| s["seats"].filter_map { |seat| seat["user"] } }.uniq
+    @names = User.where(id: ids - @members.keys).pluck(:id, :username).to_h.transform_keys(&:to_s).merge(@members)
     @my_shifts = @roster.sessions.select do |key, shift|
       key.split("/").first >= @today && shift["seats"].any? { |seat| seat["user"] == @actor }
     end.sort_by { |key, _| [key.split("/").first, key.end_with?("/Afternoon") ? 1 : 0] }
@@ -33,11 +35,11 @@ class LibraryRosterController < ApplicationController
     @csv = upload.respond_to?(:read) ? upload.read(1_000_001).to_s.force_encoding("UTF-8") : params[:csv].to_s
     today = Time.find_zone!(SiteSetting.library_roster_timezone).today.iso8601
     roster = LibraryRosterStore.read(@members).last
-    @preview = LibraryRosterImport.new(@csv, roster, @members, today)
+    @preview = LibraryRosterImport.new(@csv, roster, roster.members, today)
     if params[:commit_import] == "yes" && @preview.errors.empty?
       LibraryRosterStore.update do |current, members|
         raise Discourse::InvalidAccess unless roster_manager?(members)
-        @preview = LibraryRosterImport.new(@csv, current, members, today)
+        @preview = LibraryRosterImport.new(@csv, current, current.members, today)
         @preview.apply! if @preview.errors.empty?
       end
       return redirect_to("#{Discourse.base_path}/library-roster#workload", status: :see_other) if @preview.errors.empty?
@@ -56,10 +58,14 @@ class LibraryRosterController < ApplicationController
       end
     end
     path = "#{Discourse.base_path}/library-roster"
+    path += "?panel=guests#guest-volunteers" if %w[add_guest link_guest guest_block guest_unblock].include?(params[:operation])
     path += "?panel=preferences#shift-preferences" if %w[preference partner_preference].include?(params[:operation])
     path += "?panel=review#review-dates" if params[:operation] == "review_dates"
     path += "?panel=closures#library-closures" if %w[close_day reopen_day].include?(params[:operation])
     redirect_to path, status: :see_other
+  rescue LibraryRoster::GuestLinkConflict => error
+    flash[:guest_link_error] = error.message
+    redirect_to "#{Discourse.base_path}/library-roster?panel=guests#guest-volunteers", status: :see_other
   end
 
   private

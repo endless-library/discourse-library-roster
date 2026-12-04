@@ -52,6 +52,29 @@ RSpec.describe "Library roster" do
     expect(LibraryRosterStore.read(LibraryRosterStore.members).last.preference(librarian.id.to_s)["partner_id"]).to eq(partner.id.to_s)
   end
 
+  it "lets managers roster a guest by name" do
+    sign_in(librarian)
+    post "/library-roster", params: { operation: "add_guest", name: "River" }
+    expect(response).to have_http_status(:forbidden)
+    sign_in(admin)
+    post "/library-roster", params: { operation: "add_guest", name: "River" }
+    expect(response).to have_http_status(:see_other)
+    get "/library-roster", params: { panel: "guests" }
+    expect(response).to have_http_status(:ok)
+    expect(response.body).to include("River")
+    post "/library-roster", params: { operation: "schedule", day: saturday, weeks: 1 }
+    roster = LibraryRosterStore.read(LibraryRosterStore.members).last
+    shift = roster.sessions.fetch("#{saturday}/Morning")
+    post_text = Post.find(shift.fetch("post")).raw
+    expect(post_text).to include("River")
+    expect(post_text).not_to include("@River")
+    newcomer = Fabricate(:user)
+    librarians.add(newcomer)
+    post "/library-roster", params: { operation: "link_guest", guest: roster.guests.key("River"), account: newcomer.id }
+    expect(response).to have_http_status(:see_other)
+    expect(LibraryRosterStore.read(LibraryRosterStore.members).last.guests).to be_empty
+  end
+
   it "lets an ordinary librarian view the roster and rejects their scheduling request" do
     sign_in(librarian)
     get "/library-roster"

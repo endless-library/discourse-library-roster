@@ -28,6 +28,7 @@ module LibraryRosterStore
         next if day < today
         names = session["seats"].map do |seat|
           id = seat["user"]
+          next roster.guests.fetch(id) if roster.guests.key?(id)
           username = users[id] || (id && User.where(id: id).pick(:username))
           username ? "@#{username}" : "Coverage needed"
         end

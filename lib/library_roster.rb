@@ -4,7 +4,9 @@ require "securerandom"
 require_relative "library_roster_allocator"
 
 class LibraryRoster
-  attr_reader :sessions, :preferences, :notes, :days, :swaps, :offers
+  class GuestLinkConflict < StandardError; end
+
+  attr_reader :guests, :members, :sessions, :preferences, :notes, :days, :swaps, :offers
 
   def initialize(state, members, today, shift_started: nil)
     @state = state
@@ -16,7 +18,8 @@ class LibraryRoster
       next if s.key?("seats")
       s["seats"] = [{ "user" => s.delete("user") }]
     end
-    @members = members
+    @guests = state["guests"] ||= {}
+    @members = members.merge(guests)
     @today = today
     @shift_started = shift_started
     @offers = state["offers"] ||= {}
@@ -101,6 +104,24 @@ class LibraryRoster
 
   def change(action, actor, can_manage, params)
     case action
+    when "add_guest"
+      raise Discourse::InvalidAccess unless can_manage
+      name = params[:name].to_s.strip
+      unless name.length.between?(1, 80) && name.match?(/\A[\p{L}\p{N}][\p{L}\p{M}\p{N} .’'\-]*\z/u)
+        raise Discourse::InvalidParameters, "Enter a name using letters, numbers, spaces or name punctuation."
+      end
+      raise Discourse::InvalidParameters, "That name is already on the roster." if members.values.any? { |existing| existing.casecmp?(name) }
+      id = "guest-#{SecureRandom.uuid}"
+      members[id] = guests[id] = name
+    when "guest_block", "guest_unblock", "link_guest"
+      raise Discourse::InvalidAccess unless can_manage
+      guest = params[:guest]
+      raise Discourse::InvalidParameters unless guests.key?(guest)
+      if action == "link_guest"
+        link_guest(guest, params[:account])
+      else
+        change(action.delete_prefix("guest_"), guest, false, params)
+      end
     when "offer_swap"
       offered = params[:offered]
       raise Discourse::InvalidParameters unless offerable?(actor, offered)
@@ -227,6 +248,49 @@ class LibraryRoster
   end
 
   private
+
+  def link_guest(guest, account)
+    raise Discourse::InvalidParameters unless members.key?(account) && !guests.key?(account)
+    conflicts = sessions.filter_map do |key, shift|
+      day = key.split("/").first
+      next if day < @today || shift["closed"]
+      users = shift["seats"].map { |seat| seat["user"] }
+      if (users.include?(guest) && (paused?(account, day) || blocked?(account, key))) ||
+           (users.include?(account) && blocked?(guest, key))
+        key.tr("/", " ")
+      end
+    end
+    if conflicts.any?
+      raise GuestLinkConflict, "Resolve unavailable bookings before linking. First conflict: #{conflicts.min}."
+    end
+
+    sessions.each_value do |shift|
+      seats = shift["seats"]
+      old = seats.find { |s| s["user"] == guest }
+      next unless old
+      existing = seats.find { |s| s["user"] == account }
+      if existing
+        old.delete("user")
+      else
+        old["user"] = account
+      end
+    end
+    if prefs = preferences.delete(guest)
+      account_pref = preferences[account] ||= preference(account)
+      account_pref["away"] |= prefs.fetch("away", [])
+    end
+    preferences.each do |id, pref|
+      next unless pref["partner_id"] == guest
+      if id == account
+        pref.delete("partner_id")
+        pref.delete("partner_mode")
+      else
+        pref["partner_id"] = account
+      end
+    end
+    guests.delete(guest)
+    members.delete(guest)
+  end
 
   def shift_keys_on(day)
     [day, *PERIODS.map { |period| "#{day}/#{period}" }]

@@ -156,12 +156,38 @@
 <% end %></tbody></table></div>
 <% end %></details>
 <% if @can_manage %>
+<details id="guest-volunteers" class="el-roster__card"<%= " open" if params[:panel] == "guests" %>><summary>Guest volunteers</summary>
+  <% if flash[:guest_link_error].present? %><p role="alert"><%= flash[:guest_link_error] %></p><% end %>
+  <%= form_tag endpoint do %>
+    <%= hidden_field_tag :operation, "add_guest" %>
+    <label>Roster name <%= text_field_tag :name, nil, required: true, maxlength: 80 %></label>
+    <button>Add guest</button>
+  <% end %>
+  <p>Guests can be rostered without a Shush account. Arrange their shifts with them directly.</p>
+  <% @roster.guests.sort_by(&:last).each do |guest, name| %>
+    <details><summary><%= name %></summary>
+      <p>Unavailable: <%= @roster.preference(guest)["away"].sort.join(", ").presence || "No dates blocked" %></p>
+      <%= form_tag endpoint do %>
+        <%= hidden_field_tag :guest, guest %>
+        <label>Date <input name="day" type="date" required min="<%= @today %>"></label>
+        <label>Time <select name="period"><option value="">Whole day</option><%= options_for_select(LibraryRoster::PERIODS) %></select></label>
+        <button name="operation" value="guest_block">Mark unavailable</button>
+        <button name="operation" value="guest_unblock">Mark available</button>
+      <% end %>
+      <%= form_tag endpoint do %>
+        <%= hidden_field_tag :operation, "link_guest" %><%= hidden_field_tag :guest, guest %>
+        <label>Shush librarian <select name="account" required><option value="">Choose account</option><%= options_for_select(@members.except(*@roster.guests.keys).sort_by(&:last).map { |id, username| [username, id] }) %></select></label>
+        <button>Link shifts and history</button>
+      <% end %>
+    </details>
+  <% end %>
+</details>
 <details class="el-roster__card"><summary>Import roster history</summary>
   <%= form_tag "#{endpoint}/history", multipart: true do %>
     <label>CSV file <input type="file" name="file" accept=".csv,text/csv" required></label>
     <button>Preview import</button>
   <% end %>
-  <p>Upload the weekend sheet with Saturday, Sunday and paired Sat Morning through Sun Afternoon columns, or use one row per assignment as below. Use a current librarian username.</p>
+  <p>Upload the weekend sheet with Saturday, Sunday and paired Sat Morning through Sun Afternoon columns, or use one row per assignment as below. Use a current librarian username or guest roster name.</p>
   <pre>date,shift,username
 2026-11-07,Morning,example</pre>
 </details>
