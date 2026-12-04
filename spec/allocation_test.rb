@@ -1,0 +1,90 @@
+require "minitest/autorun"
+require "date"
+require_relative "../lib/library_roster"
+
+class AllocationTest < Minitest::Test
+  def test_volunteering_for_cover_counts_towards_the_next_allocation
+    seed = Integer(ENV.fetch("ROSTER_SEED", "42"))
+    random = Random.new(seed)
+    users = (1..4).to_h { |id| [id.to_s, "user#{id}"] }
+    24.times do |trial|
+      actor = users.keys.sample(2, random: random).first
+      weeks = random.rand(2..4)
+      # Eight seats per weekend, four equally available librarians. Each four
+      # past shifts assigned to one person reduce their new share by three.
+      covers = [0, 4].map do |count|
+        state = {}
+        %w[2026-12-26 2026-12-27 2027-01-02 2027-01-03].each_with_index do |date, offset|
+          key = "#{date}/Morning"
+          roster = LibraryRoster.new(state, users, date)
+          roster.sessions[key] = { "seats" => [{}, {}] }
+          if offset < count
+            roster.change("cover", actor, false, shift: key)
+          end
+        end
+        roster = LibraryRoster.new(state, users, "2027-01-09")
+        roster.change("schedule", actor, true, day: "2027-01-09", weeks: weeks)
+        roster.workload.fetch(actor).fetch(:upcoming)
+      end
+      assert_equal [weeks * 2, weeks * 2 - 3], covers, "ROSTER_SEED=#{seed}, trial=#{trial}"
+    end
+  end
+
+  def test_generated_rosters_match_exhaustive_optimum
+    days = %w[2027-01-09 2027-01-16]
+    keys = days.product(LibraryRoster::PERIODS).map { |pair| pair.join("/") }
+    seed = Integer(ENV.fetch("ROSTER_SEED", "42"))
+    random = Random.new(seed)
+    80.times do |trial|
+      context = "ROSTER_SEED=#{seed}, trial=#{trial}"
+      users = (1..(trial % 5)).to_h { |n| [n.to_s, n.to_s] }
+      prefs = users.keys.to_h do |id|
+        [id, { "away" => (keys + days).select { random.rand < 0.15 },
+               "pauses" => random.rand < 0.25 ? [[days.first, days.first]] : [],
+               "preferred_day" => [nil, "Saturday", "Sunday"].sample(random: random),
+               "preferred_period" => [nil, *LibraryRoster::PERIODS].sample(random: random) }]
+      end
+      past = users.keys.sample(2, random: random)
+      booked = users.keys.sample(2, random: random)
+      history = {
+        "2026-12-05/Morning" => { "seats" => past.map { |id| { "user" => id } } },
+        "2027-01-10/Morning" => { "seats" => booked.map { |id| { "user" => id } } }
+      }
+      published = Marshal.load(Marshal.dump(history))
+      roster = LibraryRoster.new({ "sessions" => history, "preferences" => prefs, "roster_days" => ["Saturday"] }, users, days.first)
+      roster.change("schedule", "1", true, day: days.first, weeks: "2")
+      actual = keys.map { |k| roster.sessions.fetch(k)["seats"].filter_map { |s| s["user"] } }
+      choices = keys.map do |k|
+        day = k.split("/").first
+        available = users.keys.reject do |id|
+          pref = prefs.fetch(id)
+          pref["away"].include?(k) || pref["away"].include?(day) ||
+            pref["pauses"].any? { |first, last| day.between?(first, last) }
+        end
+        available.combination([2, available.size].min).to_a
+      end
+      actual.each_with_index { |pair, i| assert_includes choices[i], pair.sort, context }
+      score = lambda do |pairs|
+        workers = pairs.flatten + past + booked
+        workload = workers.tally.values.sum { |n| n * n }
+        weekly = pairs.each_slice(2).with_index.sum do |week, index|
+          (week.flatten + (index.zero? ? booked : [])).tally.values.sum { |n| n * n }
+        end
+        preference = pairs.zip(keys).sum do |ids, key|
+          ids.sum do |id|
+            preferred = prefs[id]["preferred_period"]
+            day_penalty = { nil => 1, "Saturday" => 0, "Sunday" => 2 }.fetch(prefs[id]["preferred_day"])
+            day_penalty + (preferred.nil? ? 1 : (key.end_with?(preferred) ? 0 : 2))
+          end
+        end
+        [workload, weekly, preference]
+      end
+      optimum = choices.first.product(*choices.drop(1)).map(&score).min
+      assert_equal optimum, score.call(actual), context
+      assert_equal published, roster.sessions.slice(*published.keys), context
+      snapshot = Marshal.load(Marshal.dump(roster.sessions))
+      roster.change("schedule", "1", true, day: days.first, weeks: "2")
+      assert_equal snapshot, roster.sessions, context
+    end
+  end
+end
