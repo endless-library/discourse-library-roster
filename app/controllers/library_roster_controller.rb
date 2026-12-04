@@ -65,6 +65,7 @@ class LibraryRosterController < ApplicationController
     path = "#{Discourse.base_path}/library-roster"
     path += "?panel=guests#guest-volunteers" if %w[add_guest link_guest guest_block guest_unblock].include?(params[:operation])
     path += "?panel=preferences#shift-preferences" if %w[preference partner_preference].include?(params[:operation])
+    path += "?panel=notifications#roster-notifications" if params[:operation] == "notification_preferences"
     path += "?panel=review#review-dates" if params[:operation] == "review_dates"
     path += "?panel=closures#library-closures" if %w[close_day reopen_day].include?(params[:operation])
     redirect_to path, status: :see_other

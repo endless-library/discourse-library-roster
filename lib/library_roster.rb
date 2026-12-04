@@ -106,7 +106,7 @@ class LibraryRoster
     return [] if shift["closed"]
     shift["seats"].filter_map do |seat|
       id = seat["user"]
-      id if eligible?(id, key) && preference(id)["shift_reminders"]
+      id if eligible?(id, key) && preference(id)["shift_reminders"] == true
     end.uniq - Array(shift["reminded"])
   end
 
@@ -116,7 +116,7 @@ class LibraryRoster
     future_keys.flat_map do |wanted|
       sessions.fetch(wanted)["seats"].filter_map do |seat|
         id = seat["user"]
-        id if id && preference(id)["swap_alerts"] && swap_possible?(owner, offered, id, wanted)
+        id if id && preference(id)["swap_alerts"] == true && swap_possible?(owner, offered, id, wanted)
       end
     end.uniq
   end

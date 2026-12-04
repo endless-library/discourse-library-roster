@@ -5,3 +5,10 @@ en:
     library_roster_timezone: "IANA time zone used for library sessions."
     library_roster_morning_hours: "Morning roster event start and finish in local time (HH:MM-HH:MM)."
     library_roster_afternoon_hours: "Afternoon roster event start and finish in local time (HH:MM-HH:MM)."
+  system_messages:
+    library_roster_reminder:
+      subject_template: "Your library shift on %{shift}"
+      text_body_template: "You’re rostered on for %{shift}. [View your shifts](%{roster_url})."
+    library_roster_swap:
+      subject_template: "Library shift swap available for %{shift}"
+      text_body_template: "A librarian has offered their shift on %{shift}. [View the offer and choose a shift to trade](%{roster_url})."

@@ -3,8 +3,8 @@
 require "rails_helper"
 
 RSpec.describe "Library roster" do
-  fab!(:librarians) { Fabricate(:group) }
-  fab!(:librarian) { Fabricate(:user) }
+  fab!(:librarians, :group)
+  fab!(:librarian, :user)
   fab!(:admin)
   fab!(:calendar) { Fabricate(:post, raw: "[calendar]\n[/calendar]") }
 
@@ -74,12 +74,13 @@ RSpec.describe "Library roster" do
     expect(response).to have_http_status(:see_other)
 
     sign_in(librarian)
-    expect(LibraryRosterPersonalEvent).not_to receive(:sync!)
+    allow(LibraryRosterPersonalEvent).to receive(:sync!).and_call_original
     post "/library-roster", params: { operation: "review_dates", through: saturday }
 
     expect(response).to have_http_status(:see_other)
     roster = LibraryRosterStore.read(LibraryRosterStore.members).last
     expect(roster.preference(librarian.id.to_s)["through"]).to eq(saturday)
+    expect(LibraryRosterPersonalEvent).not_to have_received(:sync!)
   end
 
   it "saves a librarian’s pairing and rejects self-pairing or someone outside the group" do
@@ -121,6 +122,62 @@ RSpec.describe "Library roster" do
     post "/library-roster", params: { operation: "link_guest", guest: roster.guests.key("River"), account: newcomer.id }
     expect(response).to have_http_status(:see_other)
     expect(event.invitees.pluck(:user_id)).to contain_exactly(librarian.id, newcomer.id)
+  end
+
+  def roster_messages(user, subject)
+    Topic.where(archetype: Archetype.private_message, user_id: Discourse.system_user.id)
+      .joins(:topic_allowed_users)
+      .where(topic_allowed_users: { user_id: user.id })
+      .where("topics.title LIKE ?", "#{subject}%")
+  end
+
+  it "sends a private reminder once, within 24 hours of the configured local start" do
+    zone = Time.find_zone!("Australia/Sydney")
+    start = zone.parse("#{saturday} 10:00")
+    sign_in(admin)
+    publish_schedule
+    expect(response).to have_http_status(:see_other)
+    reminders = roster_messages(librarian, "Your library shift")
+    freeze_time((start - 24.hours).to_time) { Jobs::LibraryRosterShiftReminders.new.execute({}) }
+    expect(reminders).to be_empty
+
+    sign_in(librarian)
+    post "/library-roster", params: { operation: "notification_preferences", shift_reminders: "1" }
+    expect(response).to have_http_status(:see_other)
+    freeze_time((start - 24.hours - 1.minute).to_time) { Jobs::LibraryRosterShiftReminders.new.execute({}) }
+    expect(reminders.count).to eq(0)
+    freeze_time((start - 24.hours).to_time) do
+      2.times { Jobs::LibraryRosterShiftReminders.new.execute({}) }
+    end
+    expect(reminders.count).to eq(1)
+    expect(reminders.first.first_post.raw).to include("10:00 AM", "/library-roster#my-next-shift")
+    sign_in(librarian)
+    post "/library-roster", params: { operation: "notification_preferences" }
+    freeze_time((start - 1.hour).to_time) { Jobs::LibraryRosterShiftReminders.new.execute({}) }
+    expect(reminders.count).to eq(1)
+  end
+
+  it "messages only available swap subscribers and links to the actionable offer" do
+    3.times { librarians.add(Fabricate(:user)) }
+    sign_in(admin)
+    publish_schedule
+    roster = LibraryRosterStore.read(LibraryRosterStore.members).last
+    offered = "#{saturday}/Morning"
+    from = User.find(roster.sessions.fetch(offered)["seats"].first.fetch("user"))
+    claimant, blocked = roster.sessions.fetch("#{saturday}/Afternoon")["seats"].map { |seat| User.find(seat.fetch("user")) }
+    [claimant, blocked].each do |user|
+      sign_in(user)
+      post "/library-roster", params: { operation: "notification_preferences", swap_alerts: "1" }
+      expect(response).to have_http_status(:see_other)
+    end
+    post "/library-roster", params: { operation: "block", day: saturday, period: "Morning" }
+    sign_in(from)
+    2.times { post "/library-roster", params: { operation: "offer_swap", offered: offered } }
+    expect(response).to have_http_status(:see_other)
+    offers = LibraryRosterStore.read(LibraryRosterStore.members).last.offers
+    expect(roster_messages(claimant, "Library shift swap").count).to eq(1)
+    expect(roster_messages(claimant, "Library shift swap").first.first_post.raw).to include("/library-roster#swap-#{offers.keys.fetch(0)}")
+    expect(roster_messages(blocked, "Library shift swap")).to be_empty
   end
 
   it "keeps shift invitations scoped to the assigned librarians" do

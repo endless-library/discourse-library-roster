@@ -11,6 +11,7 @@ after_initialize do
   require_relative "lib/library_roster_import"
   require_relative "lib/library_roster_store"
   require_relative "app/controllers/library_roster_controller"
+  require_relative "jobs/scheduled/library_roster_shift_reminders"
 
   Discourse::Application.routes.append do
     post "/library-roster/history" => "library_roster#history"

@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "library_roster_personal_event"
+require_relative "library_roster_notifications"
 
 module LibraryRosterStore
   KEY = "library-roster"
@@ -31,12 +32,14 @@ module LibraryRosterStore
 
   def self.update(reconcile_calendar: false)
     with_locked_roster do |state, roster, users|
+      existing_offers = roster.offers.keys
       before = roster.sessions.transform_values { |session| calendar_assignment(session) } unless reconcile_calendar
       yield roster, users
       upcoming = roster.sessions.select do |key, session|
         (reconcile_calendar || before[key] != calendar_assignment(session)) && roster.upcoming_shift?(key)
       end
-      calendar = Topic.find(SiteSetting.library_roster_calendar_topic_id) if upcoming.any?
+      new_offers = roster.offers.keys - existing_offers
+      calendar = Topic.find(SiteSetting.library_roster_calendar_topic_id) if upcoming.any? || new_offers.any?
       upcoming.each do |key, session|
         day, period = key.split("/")
         names = session["seats"].map do |seat|
@@ -56,6 +59,9 @@ module LibraryRosterStore
           session["post"] = post.id
         end
         LibraryRosterPersonalEvent.sync!(session, day, period, calendar, users)
+      end
+      new_offers.each do |id|
+        LibraryRosterNotifications.new(roster, calendar).send_swap(id)
       end
       PluginStore.set(KEY, "state", state)
     end

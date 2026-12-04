@@ -2,7 +2,7 @@
 <section class="el-roster__card"><h2>Open swaps</h2>
   <% @roster.offers.each do |id, offer| %>
     <% owner, offered = offer.values_at("from", "offered") %>
-    <h3><%= offered.tr("/", " ") %> · <%= @names[owner] %></h3>
+    <h3 id="swap-<%= id %>"><%= offered.tr("/", " ") %> · <%= @names[owner] %></h3>
     <% if owner == @actor %>
       <%= button_to "Withdraw offer", endpoint, params: { operation: "withdraw_offer", id: id } %>
     <% else %>

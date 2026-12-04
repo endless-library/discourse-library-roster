@@ -6,7 +6,7 @@
 <% if @members.key?(@actor) %>
   <%= render partial: "library_roster/swaps", locals: { endpoint: endpoint } %>
   <% pref = @roster.preference(@actor) %>
-  <section class="el-roster__card"><h2>Your next shift</h2>
+  <section class="el-roster__card" id="my-next-shift"><h2>Your next shift</h2>
   <% if @my_shifts.any? %>
     <% key, shift = @my_shifts.first %>
     <% day, period = key.split("/") %>
@@ -92,6 +92,15 @@
         <label>Librarian <%= select_tag :partner_id, options_for_select(@members.except(@actor).sort_by(&:last).map { |id, name| [name, id] }, pref["partner_id"]), include_blank: "Choose a librarian" %></label>
         <button>Save pairing</button>
       </fieldset>
+    <% end %>
+  </details>
+  <details id="roster-notifications" <%= "open" if params[:panel] == "notifications" %>>
+    <summary>Notifications</summary>
+    <%= form_tag endpoint, class: "el-roster__notifications" do %>
+      <%= hidden_field_tag :operation, "notification_preferences" %>
+      <label><%= check_box_tag :shift_reminders, "1", pref["shift_reminders"] %> Message me a day before my shift</label>
+      <label><%= check_box_tag :swap_alerts, "1", pref["swap_alerts"] %> Message me about swaps I can claim</label>
+      <button>Save notifications</button>
     <% end %>
   </details>
   <details id="review-dates" <%= "open" if params[:panel] == "review" %>>
