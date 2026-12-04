@@ -66,6 +66,7 @@ module LibraryRosterStore
       PluginStore.set(KEY, "state", state)
     end
   end
+
   def self.calendar_assignment(session)
     [session["closed"], session["seats"].map { |seat| seat["user"] }]
   end

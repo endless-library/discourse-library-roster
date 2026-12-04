@@ -1,3 +1,5 @@
+# frozen_string_literal: true
+
 require "minitest/autorun"
 require "date"
 require_relative "../lib/library_roster"
@@ -72,7 +74,7 @@ class PartnerTest < Minitest::Test
         roster = LibraryRoster.new({}, @members, start)
         blocked.each do |id, dates|
           dates.each do |date|
-            next unless %w[Saturday Sunday].include?(Date.iso8601(date).strftime("%A"))
+            next if !%w[Saturday Sunday].include?(Date.iso8601(date).strftime("%A"))
             roster.change("block", id, false, day: date)
           end
         end

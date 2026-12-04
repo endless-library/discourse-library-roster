@@ -36,7 +36,7 @@ class LibraryRosterAllocator
       @graph[from].each do |edge|
         next if edge.capacity.zero?
         cost = distance[from] + edge.cost
-        next unless cost < distance[edge.to]
+        next if cost >= distance[edge.to]
         distance[edge.to] = cost
         previous[edge.to] = edge
         unless queued[edge.to] || edge.to == sink

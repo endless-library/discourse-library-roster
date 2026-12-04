@@ -1,3 +1,5 @@
+# frozen_string_literal: true
+
 require "minitest/autorun"
 require_relative "../lib/library_roster"
 require_relative "../lib/library_roster_import"

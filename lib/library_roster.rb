@@ -112,7 +112,7 @@ class LibraryRoster
 
   def swap_alert_recipients(offer, future_keys)
     owner, offered = offer.values_at("from", "offered")
-    return [] unless future_keys.include?(offered)
+    return [] if !future_keys.include?(offered)
     future_keys.flat_map do |wanted|
       sessions.fetch(wanted)["seats"].filter_map do |seat|
         id = seat["user"]
@@ -183,7 +183,7 @@ class LibraryRoster
       else
         raise Discourse::InvalidParameters if first < @today
         pref["out"] = false
-        pauses << [first, last] unless pauses.include?([first, last])
+        pauses << [first, last] if !pauses.include?([first, last])
         release_bookings(actor) { |key| (first..last).cover?(key.split("/").first) }
       end
     when "block", "unblock"
@@ -219,8 +219,8 @@ class LibraryRoster
       raise Discourse::InvalidAccess unless @members.key?(actor)
       mode = params[:partner_mode]
       partner = params[:partner_id].to_s
-      raise Discourse::InvalidParameters unless %w[none prefer only].include?(mode)
-      raise Discourse::InvalidParameters unless mode == "none" || (@members.key?(partner) && partner != actor)
+      raise Discourse::InvalidParameters if !%w[none prefer only].include?(mode)
+      raise Discourse::InvalidParameters if mode != "none" && (!@members.key?(partner) || partner == actor)
       pref = preferences[actor] ||= preference(actor)
       if mode == "none"
         pref.delete("partner_mode")
@@ -233,7 +233,7 @@ class LibraryRoster
       field = params[:field]
       choices = { "preferred_day" => days, "preferred_period" => %w[Morning Afternoon] }
       value = params[:value].to_s
-      raise Discourse::InvalidParameters unless choices.key?(field) && (value.empty? || choices[field].include?(value))
+      raise Discourse::InvalidParameters if !choices.key?(field) || (!value.empty? && !choices[field].include?(value))
       (preferences[actor] ||= preference(actor))[field] = value
     when "review_dates"
       raise Discourse::InvalidAccess unless @members.key?(actor)
@@ -249,30 +249,30 @@ class LibraryRoster
       new_keys = []
       (count * 7).times do |offset|
         date = first + offset
-        next unless days.include?(date.strftime("%A"))
+        next if !days.include?(date.strftime("%A"))
         next if sessions.key?(date.iso8601)
-        PERIODS.each do |period|
-          key = "#{date.iso8601}/#{period}"
-          next if sessions.key?(key) || !upcoming_shift?(key)
+        PERIODS.each do |slot|
+          shift_key = "#{date.iso8601}/#{slot}"
+          next if sessions.key?(shift_key) || !upcoming_shift?(shift_key)
           notes[week_start(date).iso8601] ||= ""
-          new_keys << key
-          sessions[key] = { "seats" => [{}, {}] }
+          new_keys << shift_key
+          sessions[shift_key] = { "seats" => [{}, {}] }
         end
       end
       assign_new_shifts(new_keys)
     when "close_day", "reopen_day"
       raise Discourse::InvalidAccess unless can_manage
       day = valid_day(params[:day])
-      keys = shift_keys_on(day).select { |key| (key != day || sessions.key?(key)) && upcoming_shift?(key) }
+      keys = shift_keys_on(day).select { |shift_key| (shift_key != day || sessions.key?(shift_key)) && upcoming_shift?(shift_key) }
       if action == "close_day" && !sessions.key?(day)
-        keys.each { |key| sessions[key] ||= { "seats" => [{}, {}] } }
+        keys.each { |shift_key| sessions[shift_key] ||= { "seats" => [{}, {}] } }
         notes[week_start(Date.iso8601(day)).iso8601] ||= "" if keys.any?
       end
-      shifts = keys.filter_map { |key| sessions[key] }
+      shifts = keys.filter_map { |shift_key| sessions[shift_key] }
       raise Discourse::InvalidParameters, "No upcoming shifts on this date." if shifts.empty?
-      shifts.each do |shift|
-        shift["closed"] = action == "close_day"
-        shift["seats"].each { |seat| seat["user"] = nil } if shift["closed"]
+      shifts.each do |session|
+        session["closed"] = action == "close_day"
+        session["seats"].each { |entry| entry["user"] = nil } if session["closed"]
       end
     else
       raise Discourse::InvalidParameters

@@ -5,6 +5,7 @@ require "json"
 
 class LibraryRosterController < ApplicationController
   skip_before_action :check_xhr, raise: false
+  requires_plugin "discourse-library-roster"
   requires_login
   prepend_view_path File.expand_path("../views", __dir__)
   before_action :authorize_roster

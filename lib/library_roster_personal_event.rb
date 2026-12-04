@@ -28,7 +28,7 @@ module LibraryRosterPersonalEvent
       post.revise(Discourse.system_user, { raw: raw }) unless post.raw == raw
     else
       post = PostCreator.create!(Discourse.system_user, category: calendar.category_id, title: title,
-                                 raw: raw, skip_validations: true)
+                                                        raw: raw, skip_validations: true)
       session["event_post"] = post.id
     end
 

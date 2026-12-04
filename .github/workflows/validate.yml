@@ -1,0 +1,28 @@
+name: Validate roster
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      core_ref:
+        description: Discourse branch, tag or commit to test
+        default: main
+        required: true
+
+jobs:
+  roster:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '3.4'
+          bundler-cache: true
+      - run: bundle exec rubocop
+      - run: bundle exec ruby -I. -e 'Dir["spec/*_test.rb"].sort.each { |f| require_relative f }'
+  discourse:
+    uses: discourse/.github/.github/workflows/discourse-plugin.yml@v1
+    with:
+      name: discourse-library-roster
+      core_ref: ${{ inputs.core_ref || 'main' }}
+      skip_linting: true

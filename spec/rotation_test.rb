@@ -1,3 +1,5 @@
+# frozen_string_literal: true
+
 require "minitest/autorun"
 require "date"
 require_relative "../lib/library_roster"
@@ -236,11 +238,11 @@ class RotationTest < Minitest::Test
     roster = LibraryRoster.new({}, users, @sat)
     roster.change("schedule", "1", true, day: @sat, weeks: "2")
     roster.change("pause", "1", false, first: "2026-12-06", last: "2026-12-12")
-    ["2026-12-06","2026-12-12"].each do |day|
+    ["2026-12-06", "2026-12-12"].each do |day|
       assert roster.paused?("1", day)
       assert_nil roster.sessions["#{day}/Morning"]["seats"].first["user"]
     end
-    [@sat,"2026-12-13"].each do |day|
+    [@sat, "2026-12-13"].each do |day|
       refute roster.paused?("1", day)
       assert_equal "1", roster.sessions["#{day}/Morning"]["seats"].first["user"]
     end

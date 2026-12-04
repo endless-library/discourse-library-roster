@@ -23,7 +23,7 @@ class LibraryRosterImport
       return
     end
     header = rows.shift.to_a.map { |v| v.to_s.strip.downcase }
-    unless [%w[date shift username], %w[date shift username status]].include?(header)
+    if ![%w[date shift username], %w[date shift username status]].include?(header)
       raise Invalid, "Use the columns date,shift,username and optionally status."
     end
     raise Invalid, "The CSV contains no assignments." if rows.empty?
@@ -84,7 +84,7 @@ class LibraryRosterImport
     date = Date.iso8601(day)
     raise Invalid, "Use a past date in YYYY-MM-DD format." unless date.iso8601 == day && day < @today
     period = period.capitalize
-    raise Invalid, "Shift must be Morning or Afternoon." unless LibraryRoster::PERIODS.include?(period)
+    raise Invalid, "Shift must be Morning or Afternoon." if !LibraryRoster::PERIODS.include?(period)
     matches = @names[username.downcase]
     raise Invalid, "Unknown librarian username #{username.inspect}." unless matches
     raise Invalid, "More than one volunteer uses #{username.inspect}. Link the guest to their account or use a distinct roster name." unless matches.one?
