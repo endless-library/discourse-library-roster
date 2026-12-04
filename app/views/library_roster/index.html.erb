@@ -71,13 +71,23 @@
   </details>
   <% day_choice = pref["preferred_day"].presence_in(@roster.days) %>
   <% period_choice = pref["preferred_period"].presence %>
+  <% partner_name = @members.fetch(pref["partner_id"], "former librarian") %>
+  <% partner_summary = "#{pref["partner_mode"] == "only" ? "Only" : "Prefer"} with #{partner_name}" if pref["partner_mode"] %>
   <details id="shift-preferences" <%= "open" if params[:panel] == "preferences" %>>
-    <summary>Shift preferences <small><%= [day_choice || "Any day", period_choice || "Either shift"].compact.join(" · ") %></small></summary>
+    <summary>Shift preferences <small><%= [day_choice || "Any day", period_choice || "Either shift", partner_summary].compact.join(" · ") %></small></summary>
     <% [["Day", "preferred_day", @roster.days, day_choice, "Any day"], ["Shift", "preferred_period", %w[Morning Afternoon], period_choice, "Either shift"]].each do |label, field, options, current, any| %>
       <fieldset class="el-roster__choices"><legend><%= label %></legend>
         <% ([""] + options).each do |value| %>
           <%= button_to(value.presence || any, endpoint, params: {operation: "preference", field: field, value: value}, aria: {pressed: current.to_s == value}) %>
         <% end %>
+      </fieldset>
+    <% end %>
+    <%= form_tag endpoint do %>
+      <%= hidden_field_tag :operation, "partner_preference" %>
+      <fieldset class="el-roster__pairing"><legend>Shift partner</legend>
+        <label><span class="el-roster__sr-only">Pairing preference</span> <%= select_tag :partner_mode, options_for_select([["No preference", "none"], ["Prefer to work with", "prefer"], ["Only roster me with", "only"]], pref["partner_mode"] || "none") %></label>
+        <label>Librarian <%= select_tag :partner_id, options_for_select(@members.except(@actor).sort_by(&:last).map { |id, name| [name, id] }, pref["partner_id"]), include_blank: "Choose a librarian" %></label>
+        <button>Save pairing</button>
       </fieldset>
     <% end %>
   </details>

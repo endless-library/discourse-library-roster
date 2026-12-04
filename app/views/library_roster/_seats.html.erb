@@ -2,6 +2,6 @@
   <div><%= @names[seat["user"]] || "Coverage needed" %>
   </div>
 <% end %>
-<% if @roster.upcoming_shift?(key) && !shift["closed"] && @members.key?(@actor) && !@roster.blocked?(@actor, key) && shift["seats"].any? { |s| !s["user"] } && shift["seats"].none? { |s| s["user"] == @actor } %>
+<% if @roster.upcoming_shift?(key) && !shift["closed"] && @members.key?(@actor) && !@roster.blocked?(@actor, key) && shift["seats"].any? { |s| !s["user"] } && @roster.compatible_pair?(shift["seats"].filter_map { |s| s["user"] } + [@actor]) && shift["seats"].none? { |s| s["user"] == @actor } %>
   <%= button_to "Volunteer for this shift", endpoint, params: {operation: "cover", shift: key} %>
 <% end %>

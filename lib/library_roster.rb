@@ -73,6 +73,14 @@ class LibraryRoster
     counts
   end
 
+  def compatible_pair?(ids)
+    team = ids.compact
+    team.all? do |id|
+      pref = preference(id)
+      pref["partner_mode"] != "only" || team.include?(pref["partner_id"])
+    end
+  end
+
   def upcoming_shift?(key)
     day = key.split("/").first
     day > @today || (day == @today && !@shift_started&.call(key))
@@ -86,7 +94,8 @@ class LibraryRoster
       day = key.split("/").first
       day >= @today && eligible?(incoming, key) &&
         shift["seats"].any? { |seat| seat["user"] == owner } &&
-        shift["seats"].none? { |seat| seat["user"] == incoming }
+        shift["seats"].none? { |seat| seat["user"] == incoming } &&
+        compatible_pair?(shift["seats"].map { |seat| seat["user"] == owner ? incoming : seat["user"] })
     end
   end
 
@@ -150,8 +159,21 @@ class LibraryRoster
       raise Discourse::InvalidParameters unless upcoming_shift?(key) && !shift["closed"]
       return if shift["seats"].any? { |seat| seat["user"] == actor }
       seat = shift["seats"].find { |entry| !entry["user"] }
-      raise Discourse::InvalidParameters unless seat
+      raise Discourse::InvalidParameters unless seat && compatible_pair?(shift["seats"].filter_map { |entry| entry["user"] } + [actor])
       seat["user"] = actor
+    when "partner_preference"
+      raise Discourse::InvalidAccess unless @members.key?(actor)
+      mode = params[:partner_mode]
+      partner = params[:partner_id].to_s
+      raise Discourse::InvalidParameters unless %w[none prefer only].include?(mode)
+      raise Discourse::InvalidParameters unless mode == "none" || (@members.key?(partner) && partner != actor)
+      pref = preferences[actor] ||= preference(actor)
+      if mode == "none"
+        pref.delete("partner_mode")
+        pref.delete("partner_id")
+      else
+        pref.merge!("partner_mode" => mode, "partner_id" => partner)
+      end
     when "preference"
       raise Discourse::InvalidAccess unless @members.key?(actor)
       field = params[:field]
@@ -229,8 +251,6 @@ class LibraryRoster
 
   def assign_new_shifts(keys)
     return if keys.empty?
-    flow = LibraryRosterAllocator.new
-    sink = flow.node
     load = workload
     weekly = Hash.new(0)
     sessions.each do |key, shift|
@@ -239,6 +259,22 @@ class LibraryRoster
       shift["seats"].each { |seat| weekly[[seat["user"], week]] += 1 if seat["user"] }
     end
 
+    modes = @members.keys.map { |id| preference(id)["partner_mode"] }
+    paired = assign_pairs(keys, load, weekly.dup) if modes.any?
+    plan = if modes.include?("only")
+      paired
+    else
+      flow_plan = allocate_seats(keys, load, weekly)
+      paired ? [paired, flow_plan].min_by { |option| allocation_score(option, load, weekly) } : flow_plan
+    end
+    plan.each do |key, team|
+      sessions[key]["seats"].zip(team) { |seat, id| seat["user"] = id if id }
+    end
+  end
+
+  def allocate_seats(keys, load, weekly)
+    flow = LibraryRosterAllocator.new
+    sink = flow.node
     # Each weight makes its objective dominate all lower-priority costs.
     seats = keys.size * 2
     week_weight = 4 * seats + 1
@@ -265,18 +301,64 @@ class LibraryRoster
           flow.connect(n, person, seats, weekly[group] * week_weight, week_weight)
           n
         end
-        pref = preference(id)
-        penalty = [[pref["preferred_day"], weekday], [pref["preferred_period"], period]].sum do |wanted, actual|
-          wanted.to_s.empty? ? 1 : (wanted == actual ? 0 : 2)
-        end
+        penalty = preference_cost(id, weekday, period)
         [id, flow.connect(shift, person_week, 1, penalty)]
       end
       2.times { break unless flow.fill(shift, sink) }
     end
-    choices.each do |key, candidates|
-      assigned = candidates.select { |_, edge| edge.capacity.zero? }.sort_by { |id, edge| [edge.cost, id.to_i] }.map(&:first)
-      sessions[key]["seats"].zip(assigned) { |seat, id| seat["user"] = id if id }
+    choices.transform_values do |candidates|
+      candidates.select { |_, edge| edge.capacity.zero? }.sort_by { |id, edge| [edge.cost, id.to_i] }.map(&:first)
     end
+  end
+
+  def preference_cost(id, weekday, period)
+    pref = preference(id)
+    [[pref["preferred_day"], weekday], [pref["preferred_period"], period]].sum do |wanted, actual|
+      wanted.to_s.empty? ? 1 : (wanted == actual ? 0 : 2)
+    end
+  end
+
+  def assign_pairs(keys, load, weekly)
+    totals = load.transform_values { |row| row[:rostered] }
+    ids = @members.keys.sort_by(&:to_i)
+    candidates = keys.to_h { |key| [key, ids.select { |id| eligible?(id, key) }] }
+    keys.sort_by.with_index { |key, index| [candidates[key].size, index] }.to_h do |key|
+      date, period = key.split("/")
+      day = Date.iso8601(date)
+      week = week_start(day)
+      available = candidates[key]
+      costs = available.to_h { |id| [id, preference_cost(id, day.strftime("%A"), period)] }
+      pair = available.combination(2).lazy.select { |team| compatible_pair?(team) }
+      score = lambda do |team|
+        matches = team.count { |id| preference(id)["partner_mode"] == "prefer" && team.include?(preference(id)["partner_id"]) }
+        [team.sum { |id| totals[id] }, team.sum { |id| weekly[[id, week]] }, -matches, team.sum { |id| costs[id] }]
+      end
+      chosen = pair.min_by(&score) || available.combination(1).select { |team| compatible_pair?(team) }.min_by(&score) || []
+      chosen.each do |id|
+        totals[id] += 1
+        weekly[[id, week]] += 1
+      end
+      [key, chosen]
+    end
+  end
+
+  def allocation_score(plan, load, weekly)
+    totals = load.transform_values { |row| row[:rostered] }
+    weeks = weekly.dup
+    matches = 0
+    cost = 0
+    plan.each do |key, team|
+      date, period = key.split("/")
+      day = Date.iso8601(date)
+      week = week_start(day)
+      team.each do |id|
+        totals[id] += 1
+        weeks[[id, week]] += 1
+        matches += 1 if team.include?(preference(id)["partner_id"])
+        cost += preference_cost(id, day.strftime("%A"), period)
+      end
+    end
+    [totals.values.sum { |n| n * n }, weeks.values.sum { |n| n * n }, -matches, cost]
   end
 
   def release_bookings(actor)

@@ -56,7 +56,7 @@ class LibraryRosterController < ApplicationController
       end
     end
     path = "#{Discourse.base_path}/library-roster"
-    path += "?panel=preferences#shift-preferences" if params[:operation] == "preference"
+    path += "?panel=preferences#shift-preferences" if %w[preference partner_preference].include?(params[:operation])
     path += "?panel=review#review-dates" if params[:operation] == "review_dates"
     path += "?panel=closures#library-closures" if %w[close_day reopen_day].include?(params[:operation])
     redirect_to path, status: :see_other

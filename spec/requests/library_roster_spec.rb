@@ -36,6 +36,22 @@ RSpec.describe "Library roster" do
     expect(morning.reload.raw).to include("Library closed")
   end
 
+  it "saves a librarian’s pairing and rejects self-pairing or someone outside the group" do
+    partner = Fabricate(:user)
+    librarians.add(partner)
+    sign_in(librarian)
+    post "/library-roster", params: { operation: "partner_preference", partner_mode: "only", partner_id: partner.id }
+    expect(response).to have_http_status(:see_other)
+    get "/library-roster", params: { panel: "preferences" }
+    expect(response).to have_http_status(:ok)
+    expect(response.body).to include("Only with #{partner.username}")
+    [librarian, admin].each do |invalid|
+      post "/library-roster", params: { operation: "partner_preference", partner_mode: "prefer", partner_id: invalid.id }
+      expect(response).to have_http_status(:bad_request)
+    end
+    expect(LibraryRosterStore.read(LibraryRosterStore.members).last.preference(librarian.id.to_s)["partner_id"]).to eq(partner.id.to_s)
+  end
+
   it "lets an ordinary librarian view the roster and rejects their scheduling request" do
     sign_in(librarian)
     get "/library-roster"

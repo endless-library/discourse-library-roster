@@ -8,7 +8,7 @@ class AllocationTest < Minitest::Test
     random = Random.new(seed)
     users = (1..4).to_h { |id| [id.to_s, "user#{id}"] }
     24.times do |trial|
-      actor = users.keys.sample(2, random: random).first
+      actor, partner = users.keys.sample(2, random: random)
       weeks = random.rand(2..4)
       # Eight seats per weekend, four equally available librarians. Each four
       # past shifts assigned to one person reduce their new share by three.
@@ -23,6 +23,9 @@ class AllocationTest < Minitest::Test
           end
         end
         roster = LibraryRoster.new(state, users, "2027-01-09")
+        if trial.odd?
+          roster.change("partner_preference", actor, false, partner_mode: "prefer", partner_id: partner)
+        end
         roster.change("schedule", actor, true, day: "2027-01-09", weeks: weeks)
         roster.workload.fetch(actor).fetch(:upcoming)
       end
