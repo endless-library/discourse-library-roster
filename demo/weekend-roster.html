@@ -5,10 +5,10 @@
   <div class="heading"><div><h1>Library roster</h1></div><label>Preview as <select id="lr-member"></select></label></div>
   <nav aria-label="Roster views"><button data-tab="Calendar">Calendar</button><button data-tab="Roster">My shifts</button><button data-tab="Availability" aria-controls="lr-availability" hidden>Availability</button><button data-tab="Manage roster">Manage roster</button></nav>
   <div class="workspace"><section class="panel"><div id="lr-content"></div></section><aside class="panel" id="lr-availability"><h2>My availability</h2>
+  <div id="lr-review-box" class="review-box"><p id="lr-reviewed" class="review-status"></p><div id="lr-review-quick" class="review-actions"></div><form id="lr-preferences" class="review-form"><input type="date" required min="2027-01-09" name="through" aria-label="Custom checked-through date"><button>Save</button></form></div>
   <details name="lr-settings" id="lr-date-editor"><summary>Unavailable dates</summary><div id="lr-blocked"></div></details>
-  <details name="lr-settings" class="pref-sheet"><summary>Shift preferences <small id="lr-pref-summary"></small></summary><fieldset><legend>Day</legend><div id="lr-day-options"></div></fieldset><fieldset><legend>Shift</legend><div id="lr-period-options"></div></fieldset><form id="lr-pairing"><fieldset><legend>Shift partner</legend><label><span class="sr-only">Pairing preference</span><select id="lr-partner-mode"><option value="none">No preference</option><option value="prefer">Prefer to work with</option><option value="only">Only roster me with</option></select></label><label id="lr-partner-label">Librarian<select id="lr-partner-id" required></select></label><button>Save pairing</button></fieldset></form><span id="lr-pref-status" role="status"></span></details>
+  <details name="lr-settings" class="pref-sheet"><summary>Shift preferences <small id="lr-pref-summary"></small></summary><fieldset><legend>Day</legend><div id="lr-day-options"></div></fieldset><fieldset><legend>Shift</legend><div id="lr-period-options"></div></fieldset><fieldset><legend>Max shifts per week</legend><div id="lr-weekend-options"></div></fieldset><fieldset><legend>Consecutive weekends</legend><div id="lr-consecutive-options"></div></fieldset><form id="lr-pairing"><fieldset><legend>Shift partner</legend><input type="hidden" id="lr-partner-mode" value="none"><div id="lr-partner-mode-options"></div><label id="lr-partner-label">Librarian<select id="lr-partner-id" required></select></label><button id="lr-partner-save">Save pairing</button></fieldset></form><span id="lr-pref-status" role="status"></span></details>
   <details name="lr-settings"><summary>Notifications</summary><form id="lr-notifications"><label><input type="checkbox" id="lr-shift-reminders"> Message me a day before my shift</label><label><input type="checkbox" id="lr-swap-alerts"> Message me about swaps I can claim</label><button>Save notifications</button><small>Discourse sends the messages when the plugin is installed.</small></form></details>
-  <details name="lr-settings"><summary>Confirm availability <small id="lr-reviewed"></small></summary><p>Check the calendar and mark any dates you’re unavailable. Then enter the last date you checked.</p><form id="lr-preferences"><label>Last date you checked<input type="date" required min="2027-01-09" name="through"></label><button>Save date</button></form></details>
   <details name="lr-settings"><summary>Time away <small id="lr-summary"></small></summary><div id="lr-pauses"></div><form id="lr-pause"><label>From<input name="first" type="date" min="2027-01-09" required></label><label>Through<input name="last" type="date" min="2027-01-09" required></label><small>Both dates are included. Booked shifts in this range open for cover.</small><button>Save time away</button></form></details>
   </aside></div><p id="lr-status" role="status"></p>
 </div>
@@ -83,8 +83,27 @@ html{scrollbar-gutter:stable}
 #library-weekend-demo :focus-visible{outline:2px solid var(--blue);outline-offset:2px}
 @media(max-width:720px){#library-weekend-demo .workspace{grid-template-columns:1fr}#library-weekend-demo .pref-sheet button{min-height:44px}}
 #library-weekend-demo aside summary small{color:light-dark(#525252,#c3c3c3)}
+#library-weekend-demo .review-box{padding:12px 0;border-bottom:1px solid var(--rule)}
+#library-weekend-demo .review-status{margin:0 0 8px;font-size:14px;line-height:1.35}
+#library-weekend-demo .review-status strong{display:block;font-weight:550}
+#library-weekend-demo .review-box.needed .review-status strong{color:var(--blue)}
+#library-weekend-demo .review-status small{display:block;margin-top:2px;color:light-dark(#525252,#c3c3c3)}
+#library-weekend-demo .review-actions{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;margin-bottom:6px}
+#library-weekend-demo .review-actions button{font-size:12px;padding:6px 4px;line-height:1.25;text-align:center}
+#library-weekend-demo .review-actions button span{display:block;font-size:11px;color:light-dark(#525252,#c3c3c3)}
+#library-weekend-demo .review-actions button[aria-pressed=true]{background:var(--ink);color:var(--paper);border-color:var(--ink)}
+#library-weekend-demo .review-actions button[aria-pressed=true] span{color:inherit;opacity:.8}
+#library-weekend-demo .review-form{display:flex;gap:4px;margin:0}
+#library-weekend-demo .review-form input{flex:1;min-width:0;font-size:13px;padding:5px 7px}
+#library-weekend-demo .review-form button{flex:0 0 auto;font-size:13px;padding:5px 10px}
+#library-weekend-demo .checked-summary{margin:0 0 12px;font-size:14px}
+#library-weekend-demo .checked-summary strong{color:var(--blue)}
+#library-weekend-demo .checked-table td:last-child,#library-weekend-demo .checked-table th:last-child{text-align:right;font-variant-numeric:tabular-nums}
+#library-weekend-demo .checked-need{color:var(--blue);font-weight:550}
+#library-weekend-demo .checked-muted{color:light-dark(#525252,#c3c3c3)}
 #library-weekend-demo aside details[open]{padding-bottom:12px}
 #library-weekend-demo aside details[open] summary{padding-bottom:8px}
+#library-weekend-demo aside details[open] summary small{display:none}
 #library-weekend-demo .manage-switch{display:none}
 #library-weekend-demo .pref-sheet fieldset{min-inline-size:0;margin:4px 0 14px}
 #library-weekend-demo .pref-sheet legend{padding:0}
@@ -93,6 +112,7 @@ html{scrollbar-gutter:stable}
 #library-weekend-demo #lr-pairing fieldset{display:grid;gap:8px;margin:0}
 #library-weekend-demo #lr-pairing [hidden]{display:none}
 #library-weekend-demo #lr-pairing button{justify-self:start}
+#library-weekend-demo #lr-partner-mode-options button:not([aria-pressed=true]){color:inherit;background:var(--paper);border-color:var(--rule)}
 #library-weekend-demo aside summary:focus-visible{outline-offset:-2px}
 #library-weekend-demo #lr-pref-status:empty{display:none}
 #library-weekend-demo aside .pref-sheet button[aria-pressed=true]{background:var(--ink);color:var(--paper);border-color:var(--ink)}
@@ -124,10 +144,10 @@ html{scrollbar-gutter:stable}
 #library-weekend-demo .cal-day{padding:4px;gap:2px}
 #library-weekend-demo .cal-day button{border:0;text-align:left;padding:5px 7px;border-radius:0}
 #library-weekend-demo .cal-day .date-line{justify-self:stretch;justify-content:space-between;font-weight:650}
-#library-weekend-demo .cal-day .cal-entry{position:relative;align-self:stretch;width:100%}
-#library-weekend-demo .cal-shift{display:flex;align-items:stretch;flex-wrap:wrap;gap:2px}
-#library-weekend-demo .cal-shift .cal-entry{flex:1 1 8rem;width:auto}
-#library-weekend-demo .cal-day .cal-volunteer{color:var(--blue);font-size:13px;text-decoration:underline;text-underline-offset:3px}
+#library-weekend-demo .cal-day .cal-entry{position:relative;align-self:stretch;width:100%;min-height:2.25rem;align-items:center}
+#library-weekend-demo .cal-shift{display:flex;align-items:stretch;flex-wrap:nowrap;gap:2px;min-height:2.25rem}
+#library-weekend-demo .cal-shift .cal-entry{flex:1 1 0;min-width:0;width:auto}
+#library-weekend-demo .cal-day .cal-volunteer{flex:0 0 auto;color:var(--blue);font-size:13px;text-decoration:underline;text-underline-offset:3px;white-space:nowrap}
 #library-weekend-demo .cal-day button:enabled:hover{outline:1px solid var(--blue);outline-offset:-1px}
 #library-weekend-demo .cal-entry small{font-weight:600}
 #library-weekend-demo .cal-day button:disabled{cursor:default}
@@ -201,6 +221,7 @@ function validGuestName(name){
 }
 function guestNames(){return (state.guests||[]).filter(validGuestName)}
 function rosterNames(){return members.concat(guestNames())}
+function advanceThrough(p,day){if(day>=today&&(!p.through||p.through<day))p.through=day}
 function pref(name){return state.prefs[name]??={away:[],out:false,day:"Either day",period:"Either shift",through:""}}
 const dayNames=["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"];
 const weekdayOf=d=>new Date(d+"T12:00Z").getUTCDay();
@@ -375,7 +396,7 @@ function openOffers(){
  });
 }
 function swapEditor(){
- return '<form id="lr-swap"><p>With this on, you can receive any shift you’re available to work. The swap happens immediately. Leave it off to review each request.</p><label><input type="checkbox" name="autoAccept"> Accept eligible swaps automatically</label><button>Post open offer</button> <button type="button" data-stop-swap>Cancel</button></form>';
+ return '<form id="lr-swap"><p>With this on, you can receive any shift you’re available for. The swap happens immediately. Leave it off to review each request.</p><label><input type="checkbox" name="autoAccept"> Accept eligible swaps automatically</label><button>Post open offer</button> <button type="button" data-stop-swap>Cancel</button></form>';
 }
 function offerBoard(){
  const rows=openOffers().flatMap(o=>{
@@ -393,7 +414,7 @@ function swapRequests(){
  return (state.swaps||[]).map((p,i)=>{
    if(!possible(p)||![p.from,p.to].includes(who))return "";
    const incoming=p.to===who;
-   return '<section class="swap-request"><h3>'+(incoming?'Swap request from '+p.from:'Swap proposed to '+p.to)+'</h3><p>Your shift · '+shiftText(incoming?p.wanted:p.offered)+'</p><p>You would work · '+shiftText(incoming?p.offered:p.wanted)+'</p>'+
+   return '<section class="swap-request"><h3>'+(incoming?'Swap request from '+p.from:'Swap proposed to '+p.to)+'</h3><p>Your shift · '+shiftText(incoming?p.wanted:p.offered)+'</p><p>You would take · '+shiftText(incoming?p.offered:p.wanted)+'</p>'+
      (incoming?'<button data-answer="accept" data-request="'+i+'">Accept swap</button> <button data-answer="decline" data-request="'+i+'">Decline</button>':'<button data-answer="withdraw" data-request="'+i+'">Withdraw proposal</button>')+'</section>';
  }).join("");
 }
@@ -416,10 +437,13 @@ function personal(){
  return '<section class="agenda"><h2>Next shift</h2><ul>'+agendaRow(mine[0])+'</ul>'+
    (mine.length>1?'<h2>Later shifts</h2><ul>'+mine.slice(1).map(s=>agendaRow(s)).join("")+'</ul>':'')+'</section>';
 }
-let month=today.slice(0,7)+"-01";
+const firstMonth=today.slice(0,7)+"-01";
+let month=firstMonth;
 const monthName=date=>new Date(date+"T12:00Z").toLocaleDateString("en-AU",{month:"long",year:"numeric",timeZone:"UTC"});
 function moveMonth(by){
- const d=new Date(month+"T12:00Z");d.setUTCMonth(d.getUTCMonth()+by);month=d.toISOString().slice(0,10);
+ const d=new Date(month+"T12:00Z");d.setUTCMonth(d.getUTCMonth()+by);
+ const next=d.toISOString().slice(0,10);
+ month=next<firstMonth?firstMonth:next;
 }
 function selectable(day,period){
  if(!upcomingShift({day,period}))return false;
@@ -468,19 +492,24 @@ function calendar(){
    const entries=periods.map(period=>{
      const shift=shifts.find(s=>s.period===period),key=day+"/"+period;
      const blocked=isBlocked(who,day,period);
-     const names=shift?.pair.map(n=>n===who?'<em>'+safe(n)+' (you)</em>':safe(n||"Open")).join(" / ")||"";
+     const names=shift?.pair.some(Boolean)?shift.pair.map(n=>n===who?'<em>'+safe(n)+' (you)</em>':safe(n||"Open")).join(" / "):"";
      const status=blocked?"Unavailable":"";
      const label=blocked&&!whole?'<small>'+(!shift?.closed&&names?' · ':'')+status+'</small>':"";
      const accessible=[short(day),period,status,shift?.closed?"Library closed":shift?.pair.map(n=>n||"Open").join(" and ")].filter(Boolean).join(", ");
      const entry='<button class="cal-entry '+(blocked?'away':'')+'" data-slot="'+key+'" aria-label="'+safe(accessible)+'" aria-pressed="'+blocked+'" '+(selectable(day,period)?'':'disabled')+'><strong>'+(period==="Morning"?"AM":"PM")+'</strong><span>'+(!shift?.closed?names:'')+label+'</span></button>';
-     if(!canCover(shift))return entry;
-     const coverLabel=safe("Volunteer for "+short(day)+" "+period.toLowerCase());
-     return '<div class="cal-shift">'+entry+'<button class="cal-volunteer" data-cover="'+state.shifts.indexOf(shift)+'" aria-label="'+coverLabel+'">Volunteer</button></div>';
+     if(shift){
+       if(!canCover(shift))return entry;
+       const coverLabel=safe("Volunteer for "+short(day)+" "+period.toLowerCase());
+       return '<div class="cal-shift">'+entry+'<button class="cal-volunteer" data-cover="'+state.shifts.indexOf(shift)+'" aria-label="'+coverLabel+'">Volunteer</button></div>';
+     }
+     if(!selectable(day,period)||blocked||paused(who,day))return entry;
+     const volLabel=safe("Volunteer for "+short(day)+" "+period.toLowerCase());
+     return '<div class="cal-shift">'+entry+'<button class="cal-volunteer" data-volunteer="'+key+'" aria-label="'+volLabel+'">Volunteer</button></div>';
    }).join("");
    const showClosed=closed&&!targets.length;
    cells.push('<div class="cal-day">'+dayButton+(showClosed?'<span>Library closed</span>':day<today&&!shifts.length?'':entries)+'</div>');
  }
- return '<div class="cal-head"><h2>'+monthName(month)+'</h2><div><button data-month="-1" aria-label="Previous month">‹</button><button data-month="1" aria-label="Next month">›</button></div></div>'+
+ return '<div class="cal-head"><h2>'+monthName(month)+'</h2><div><button data-month="-1" aria-label="Previous month"'+(month<=firstMonth?' disabled':'')+'>‹</button><button data-month="1" aria-label="Next month">›</button></div></div>'+
  calendarGrid(visible,cells)+'<p class="calendar-hint">Select a shift or full day to change your availability. Marking a booked shift unavailable opens it for cover.</p>';
 }
 function closurePanel(){
@@ -626,7 +655,18 @@ function staff(){
  case "Guest volunteers":body=guestPanel();break;
  case "Workload":body=workloadTable();break;
  case "Dates checked":
-   body='<div class="scroll"><table><thead><tr><th>Librarian</th><th>Availability</th></tr></thead><tbody>'+rosterNames().sort().map(n=>'<tr><th scope="row">'+n+'</th><td>'+(paused(n,today)?'Opted out':pref(n).through?'Checked through '+short(pref(n).through):'No date saved')+'</td></tr>').join("")+'</tbody></table></div>';break;
+   const rows=rosterNames().map(n=>{
+    const isPaused=paused(n,today),t=pref(n).through||"";
+    const bucket=isPaused?2:(!t||t<today)?0:1;
+    return {name:n,bucket,through:t,isPaused};
+  }).sort((a,b)=>a.bucket-b.bucket||(a.bucket===1?a.through.localeCompare(b.through):0)||a.name.localeCompare(b.name));
+  const active=rows.filter(r=>!r.isPaused),confirmed=active.filter(r=>r.bucket===1).length,pending=active.length-confirmed;
+  const summary='<p class="checked-summary">'+(pending?'<strong>'+pending+' still to confirm</strong> · ':'')+confirmed+' of '+active.length+' active librarians confirmed</p>';
+  body=summary+'<div class="scroll"><table class="checked-table"><thead><tr><th>Librarian</th><th>Status</th><th>Checked through</th></tr></thead><tbody>'+rows.map(r=>{
+    const status=r.isPaused?'<span class="checked-muted">Opted out</span>':r.bucket===0?'<span class="checked-need">'+(r.through?'Expired':'Needs check')+'</span>':'Confirmed';
+    const date=r.isPaused?'—':r.through?short(r.through):'—';
+    return '<tr><th scope="row">'+safe(r.name)+'</th><td>'+status+'</td><td'+(r.bucket!==1?' class="checked-muted"':'')+'>'+date+'</td></tr>';
+  }).join("")+'</tbody></table></div>';break;
  case "Roster days":
    body='<form id="lr-days"><fieldset><legend>Days open for rostering</legend><div class="day-choices">'+[1,2,3,4,5,6,0].map(n=>'<label><input type="checkbox" name="days" value="'+n+'" '+(activeDays().includes(n)?'checked':'')+'> '+dayNames[n]+'</label>').join("")+'</div></fieldset><button>Save days</button></form>';break;
  case "Import history":body=historyPanel();break;
@@ -634,9 +674,11 @@ function staff(){
  return '<div class="manage-layout">'+switcher+'<nav class="manage-menu" aria-label="Tools"><h2>Tools</h2>'+menu+'</nav><section class="manage-body"><h2>'+manageView+'</h2>'+body+'</section></div>';
 }
 function showPartnerField(){
- const active=el("partner-mode").value!=="none";
+ const mode=el("partner-mode").value,active=mode!=="none";
  el("partner-label").hidden=!active;
  el("partner-id").disabled=!active;
+ el("partner-save").hidden=!active;
+ el("partner-mode-options").innerHTML=[["none","None"],["prefer","Prefer"],["only","Only"]].map(([val,lbl])=>'<button type="button" data-partner-mode="'+val+'" aria-pressed="'+(mode===val)+'">'+lbl+'</button>').join("");
 }
 function renderPreferences(){
  const p=pref(who);
@@ -650,12 +692,14 @@ function renderPreferences(){
  }).join("");
  el("day-options").innerHTML=choices("day",["Either day",...days],day);
  el("period-options").innerHTML=choices("period",["Either shift",...periods],p.period);
+ el("weekend-options").innerHTML=choices("maxPerWeek",["No limit","1","2","3"],p.maxPerWeek||"No limit");
+ el("consecutive-options").innerHTML=choices("consecutiveWeekends",["Avoid","OK"],p.consecutiveWeekends||"Avoid");
  el("partner-id").innerHTML='<option value="">Choose a librarian</option>'+rosterNames().filter(n=>n!==who).slice().sort().map(n=>'<option value="'+n+'">'+n+'</option>').join("");
  el("partner-id").value=p.partnerId||"";
  el("partner-mode").value=p.partnerMode||"none";
  showPartnerField();
  const partnerSummary=p.partnerMode?(p.partnerMode==="only"?"Only with ":"Prefer with ")+p.partnerId:"";
- el("pref-summary").textContent=[day==="Either day"?"Any day":day,p.period,partnerSummary].filter(Boolean).join(" · ");
+ el("pref-summary").textContent=[day==="Either day"?"Any day":day,p.period,p.maxPerWeek&&p.maxPerWeek!=="No limit"?"Max "+p.maxPerWeek+"/wk":null,partnerSummary].filter(Boolean).join(" · ");
 }
 const mobileLayout=matchMedia("(max-width:720px)");
 const availabilityTab=root.querySelector('[data-tab="Availability"]');
@@ -690,8 +734,11 @@ function render(){previewCsv=null;rosterPreview=null;const p=pref(who);
  el("pauses").innerHTML=(p.out?"<p>Choose dates to set your return.</p>":"")+pauses.map(([first,last])=>'<p>'+safe(first)+' – '+safe(last)+' <button data-remove-pause="'+safe(first)+'/'+safe(last)+'">Remove</button></p>').join("");
  el("blocked").innerHTML=p.away.map(d=>'<button data-unblock="'+d+'">Mark available: '+short(d.slice(0,10))+' '+(d.split('/')[1]||'')+'</button>').join(" ");
  renderPreferences();
- el("reviewed").textContent=p.through?"Checked through "+short(p.through):"";
- el("preferences").elements.through.value=p.through;
+ const needsReview=!paused(who,today)&&(!p.through||p.through<today);
+ el("review-box").classList.toggle("needed",needsReview);
+ el("reviewed").innerHTML=p.through&&p.through>=today?"<strong>Checked through "+short(p.through)+"</strong>":"<strong>"+(p.through?"Expired ("+short(p.through)+")":"Availability not confirmed")+"</strong><small>Mark unavailable dates, then confirm ahead</small>";
+ el("review-quick").innerHTML=[4,8,12].map(w=>{const t=offset(today,w*7);return '<button type="button" data-review-through="'+t+'" aria-pressed="'+(p.through===t)+'">+'+w+' wk<span>'+short(t)+'</span></button>'}).join("");
+ el("preferences").elements.through.value=p.through||"";
 }
 el("member").innerHTML=members.map(n=>'<option value="'+n+'">'+n+(siteAdmins.has(n)?' (admin)':rosterGroup.has(n)?' (library-roster)':'')+'</option>').join("");
 root.addEventListener("change",e=>{if(e.target===el("partner-mode"))showPartnerField();if(e.target.matches(".manage-switch")&&canManage()){manageView=e.target.value;render();root.querySelector(".manage-switch").focus();return}if(e.target.name==="first"&&e.target.closest("#lr-pause"))el("pause").elements.last.min=e.target.value||today;if(e.target===el("member")){el("pause").reset();el("pause").elements.last.min=today;who=e.target.value;swapFrom=null;el("pref-status").textContent="";el("status").textContent="";render()}if(e.target.name==="csv"){previewCsv=null;el("import-preview").replaceChildren()}});
@@ -700,6 +747,23 @@ root.addEventListener("input",e=>{
  rosterPreview=null;el("generate-preview").replaceChildren();
 });
 root.addEventListener("click",e=>{const b=e.target.closest("button");if(!b)return;const p=pref(who);
+ if(b.dataset.volunteer){
+   const [day,period]=b.dataset.volunteer.split("/"),d=weekdayOf(day);
+   if(!selectable(day,period)||paused(who,day)||isBlocked(who,day,period))return;
+   let s=state.shifts.find(x=>x.day===day&&x.period===period);
+   if(!s){
+     const sat=offset(day,-((d+1)%7));
+     state.notes[sat]??="";
+     s={sat,day,period,closed:false,pair:[null,null],volunteered:true};
+     state.shifts.push(s);
+   }
+   if(s.closed||s.pair.includes(who))return;
+   const open=s.pair.indexOf(null);
+   if(open<0)return;
+   s.pair[open]=who;advanceThrough(p,day);update("Volunteered for "+short(day)+" "+period+".");
+   return;
+ }
+ if(b.dataset.reviewThrough){p.through=b.dataset.reviewThrough;update("Availability checked through "+short(p.through)+".");return}
  if(b.dataset.sort){
    const key=b.dataset.sort;
    workloadDirection=key===workloadSort?-workloadDirection:key==="name"?1:-1;workloadSort=key;
@@ -729,6 +793,18 @@ root.addEventListener("click",e=>{const b=e.target.closest("button");if(!b)retur
    }
    state.swaps.splice(i,1);update(answer==="accept"?"Swap accepted. Both shifts updated.":answer==="decline"?"Swap declined.":"Proposal withdrawn.");
  }
+ if(b.dataset.partnerMode){
+   const mode=b.dataset.partnerMode;
+   el("partner-mode").value=mode;
+   if(mode==="none"){
+     delete p.partnerMode;delete p.partnerId;save();renderPreferences();
+     el("pref-status").textContent="Saved · "+el("pref-summary").textContent;
+   }else{
+     showPartnerField();
+   }
+   root.querySelector('[data-partner-mode="'+mode+'"]').focus();
+   return;
+ }
  if(b.dataset.field){
    p[b.dataset.field]=b.dataset.value;save();renderPreferences();
    el("pref-status").textContent="Saved · "+el("pref-summary").textContent;
@@ -741,6 +817,7 @@ root.addEventListener("click",e=>{const b=e.target.closest("button");if(!b)retur
    const [day,period]=b.dataset.slot?.split("/")||[b.dataset.day];
    const targets=period?[period]:periods.filter(p=>selectable(day,p));
    const block=targets.some(p=>!isBlocked(who,day,p));
+   if(block)advanceThrough(p,day);
    const releases=block&&state.shifts.some(s=>s.day===day&&targets.includes(s.period)&&s.pair.includes(who));
    if(releases&&!window.confirm("Mark unavailable? Your booking will be removed so another librarian can take your place."))return;
    for(const target of targets)setBlocked(day,target,block);
@@ -750,7 +827,7 @@ root.addEventListener("click",e=>{const b=e.target.closest("button");if(!b)retur
  if("cover" in b.dataset){
    const s=state.shifts[Number(b.dataset.cover)];
    if(canCover(s)){
-     s.pair[s.pair.indexOf(null)]=who;update("You volunteered for this shift.");
+     s.pair[s.pair.indexOf(null)]=who;advanceThrough(p,s.day);update("You volunteered for this shift.");
      if(tab==="Calendar")root.querySelector('[data-slot="'+s.day+'/'+s.period+'"]')?.focus();
    }
  }
@@ -815,6 +892,7 @@ root.addEventListener("submit",async e=>{e.preventDefault();const f=e.target,v=f
    if(first<today||last<first){el("status").textContent="Choose an end date on or after the start date.";return}
    p.pauses??=[];
    if(!p.pauses.some(r=>r[0]===first&&r[1]===last))p.pauses.push([first,last]);
+   advanceThrough(p,last);
    p.out=false;
    for(const s of state.shifts)if(upcomingShift(s)&&first<=s.day&&s.day<=last)s.pair=s.pair.map(n=>n===who?null:n);
    f.reset();v.last.min=today;update("Time away saved.");
