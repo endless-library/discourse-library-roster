@@ -1,6 +1,7 @@
 name: Validate roster
 on:
   push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
     inputs:
@@ -8,6 +9,10 @@ on:
         description: Discourse branch, tag or commit to test
         default: main
         required: true
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   roster:
