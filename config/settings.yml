@@ -1,6 +1,9 @@
 plugins:
   library_roster_group:
     default: "librarians"
+  library_roster_manager_groups:
+    type: group_list
+    default: ""
   library_roster_calendar_topic_id:
     default: 0
     min: 0

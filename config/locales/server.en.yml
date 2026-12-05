@@ -1,6 +1,7 @@
 en:
   site_settings:
     library_roster_group: "Discourse group eligible to mind the library."
+    library_roster_manager_groups: "Discourse groups whose librarian members can manage the roster (admins always have access)."
     library_roster_calendar_topic_id: "Topic containing the library [calendar] block."
     library_roster_timezone: "IANA time zone used for library sessions."
     library_roster_morning_hours: "Morning roster event start and finish in local time (HH:MM-HH:MM)."

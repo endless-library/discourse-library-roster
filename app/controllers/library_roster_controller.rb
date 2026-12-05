@@ -69,6 +69,7 @@ class LibraryRosterController < ApplicationController
     path += "?panel=notifications#roster-notifications" if params[:operation] == "notification_preferences"
     path += "?panel=review#review-dates" if params[:operation] == "review_dates"
     path += "?panel=closures#library-closures" if %w[close_day reopen_day].include?(params[:operation])
+    path += "?panel=scheduled#roster-table" if params[:operation] == "assign_seat"
     redirect_to path, status: :see_other
   rescue LibraryRoster::GuestLinkConflict => error
     flash[:guest_link_error] = error.message
@@ -117,7 +118,10 @@ class LibraryRosterController < ApplicationController
   end
 
   def roster_manager?(members)
-    current_user.admin? || (members.key?(@actor) && current_user.groups.exists?(name: "library-roster"))
+    return true if current_user.admin?
+    return false unless members.key?(@actor)
+    manager_group_ids = SiteSetting.library_roster_manager_groups_map
+    manager_group_ids.any? && current_user.in_any_groups?(manager_group_ids)
   end
 
   def authorize_roster
