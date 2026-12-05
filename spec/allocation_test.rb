@@ -47,7 +47,8 @@ class AllocationTest < Minitest::Test
         [id, { "away" => (keys + days).select { random.rand < 0.15 },
                "pauses" => random.rand < 0.25 ? [[days.first, days.first]] : [],
                "preferred_day" => [nil, "Saturday", "Sunday"].sample(random: random),
-               "preferred_period" => [nil, *LibraryRoster::PERIODS].sample(random: random) }]
+               "preferred_period" => [nil, *LibraryRoster::PERIODS].sample(random: random),
+               "max_shifts_per_week" => [nil, "1", "2"].sample(random: random) }]
       end
       past = users.keys.sample(2, random: random)
       booked = users.keys.sample(2, random: random)
@@ -73,8 +74,16 @@ class AllocationTest < Minitest::Test
         workers = pairs.flatten + past + booked
         workload = workers.tally.values.sum { |n| n * n }
         weekly = pairs.each_slice(2).with_index.sum do |week, index|
-          (week.flatten + (index.zero? ? booked : [])).tally.values.sum { |n| n * n }
+          base = (index.zero? ? booked : []).tally
+          counts = (week.flatten + (index.zero? ? booked : [])).tally
+          counts.sum do |id, total|
+            limit = Integer(prefs[id]["max_shifts_per_week"].to_s, exception: false)
+            (base.fetch(id, 0)...total).sum { |k| (limit && k >= limit) ? k * 2 : k }
+          end
         end
+        week0 = (pairs[0, 2].flatten + booked).uniq
+        week1 = pairs[2, 2].flatten.uniq
+        consecutive = (week0 & week1).size
         preference = pairs.zip(keys).sum do |ids, key|
           ids.sum do |id|
             preferred = prefs[id]["preferred_period"]
@@ -82,7 +91,7 @@ class AllocationTest < Minitest::Test
             day_penalty + (preferred.nil? ? 1 : (key.end_with?(preferred) ? 0 : 2))
           end
         end
-        [workload, weekly, preference]
+        [workload, weekly, consecutive, preference]
       end
       optimum = choices.first.product(*choices.drop(1)).map(&score).min
       assert_equal optimum, score.call(actual), context
