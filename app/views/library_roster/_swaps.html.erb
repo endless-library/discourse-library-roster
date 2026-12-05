@@ -24,7 +24,7 @@
   <section class="el-roster__card">
     <h2><%= @actor == to ? "Swap request from #{@names[from]}" : "Swap proposed to #{@names[to]}" %></h2>
     <p>Your shift · <%= (@actor == to ? wanted : offered).tr("/", " ") %></p>
-    <p>You would work · <%= (@actor == to ? offered : wanted).tr("/", " ") %></p>
+    <p>You would take · <%= (@actor == to ? offered : wanted).tr("/", " ") %></p>
     <% if @actor == to %>
       <%= button_to "Accept swap", endpoint, params: { operation: "accept_swap", id: id } %>
       <%= button_to "Decline", endpoint, params: { operation: "decline_swap", id: id } %>

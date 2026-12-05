@@ -1,7 +1,19 @@
-<% shift["seats"].each do |seat| %>
-  <div><%= @names[seat["user"]] || "Coverage needed" %>
-  </div>
+<% editable = @can_manage && @roster.upcoming_shift?(key) && !shift["closed"] %>
+<% shift["seats"].each_with_index do |seat, idx| %>
+  <% if editable %>
+    <%= form_tag endpoint, class: "el-roster__seat-edit" do %>
+      <%= hidden_field_tag :operation, "assign_seat" %>
+      <%= hidden_field_tag :shift, key %>
+      <%= hidden_field_tag :seat, idx %>
+      <% other = shift["seats"].each_with_index.filter_map { |s, i| s["user"] if i != idx } %>
+      <% options = @members.reject { |id, _| other.include?(id) }.sort_by { |_, name| name.downcase }.map { |id, name| [name, id] } %>
+      <%= select_tag :user, options_for_select([["Coverage needed", ""], *options], seat["user"].to_s), aria: { label: "#{key.tr('/', ' ')} seat #{idx + 1}" } %>
+      <button>Save</button>
+    <% end %>
+  <% else %>
+    <div><%= @names[seat["user"]] || "Coverage needed" %></div>
+  <% end %>
 <% end %>
-<% if @roster.upcoming_shift?(key) && !shift["closed"] && @members.key?(@actor) && !@roster.blocked?(@actor, key) && shift["seats"].any? { |s| !s["user"] } && @roster.compatible_pair?(shift["seats"].filter_map { |s| s["user"] } + [@actor]) && shift["seats"].none? { |s| s["user"] == @actor } %>
+<% if @roster.upcoming_shift?(key) && !shift["closed"] && @roster.eligible?(@actor, key) && shift["seats"].any? { |s| !s["user"] } && @roster.compatible_pair?(shift["seats"].filter_map { |s| s["user"] } + [@actor]) && shift["seats"].none? { |s| s["user"] == @actor } %>
   <%= button_to "Volunteer for this shift", endpoint, params: {operation: "cover", shift: key} %>
 <% end %>

@@ -24,7 +24,7 @@
           <label>Your shift <%= select_tag :offered, options_for_select(available.map { |k, _| [k.tr("/", " "), k] }) %></label>
           <%= hidden_field_tag :auto_accept, "0", id: nil %>
           <label><%= check_box_tag :auto_accept, "1" %> Accept eligible swaps automatically</label>
-          <p>With this on, you can receive any shift you’re available to work. The swap happens immediately. Leave it off to review each request.</p>
+          <p>With this on, you can receive any shift you’re available for. The swap happens immediately. Leave it off to review each request.</p>
           <button>Post open offer</button>
         <% end %>
       </details>
@@ -40,6 +40,35 @@
   </section>
   <section class="el-roster__card el-roster__availability"><h2>My availability</h2>
   <p><%= @roster.paused?(@actor, @today) ? "You are opted out." : "You are in the rotation." %></p>
+  <% through = pref["through"].presence %>
+  <% needs_review = !@roster.paused?(@actor, @today) && (!through || through < @today) %>
+  <% today_date = Date.iso8601(@today) %>
+  <div id="review-dates" class="el-roster__review<%= " el-roster__review--needed" if needs_review %>">
+    <p class="el-roster__review-status">
+      <% if through && through >= @today %>
+        <strong>Checked through <%= Date.iso8601(through).strftime("%-d %b %Y") %></strong>
+      <% elsif through %>
+        <strong>Expired (<%= Date.iso8601(through).strftime("%-d %b %Y") %>)</strong>
+        <small>Mark unavailable dates below, then confirm ahead</small>
+      <% else %>
+        <strong>Availability not confirmed</strong>
+        <small>Mark unavailable dates below, then confirm ahead</small>
+      <% end %>
+    </p>
+    <div class="el-roster__review-actions">
+      <% [4, 8, 12].each do |weeks| %>
+        <% target = (today_date + weeks * 7).iso8601 %>
+        <%= button_to endpoint, params: { operation: "review_dates", through: target }, aria: { pressed: through == target } do %>
+          +<%= weeks %> wk<span><%= Date.iso8601(target).strftime("%-d %b") %></span>
+        <% end %>
+      <% end %>
+    </div>
+    <%= form_tag endpoint, class: "el-roster__review-form" do %>
+      <%= hidden_field_tag :operation, "review_dates" %>
+      <%= date_field_tag :through, through, min: @today, required: true, aria: { label: "Custom checked-through date" } %>
+      <button>Save</button>
+    <% end %>
+  </div>
   <details><summary>Time away</summary>
     <% if pref["out"] %><p>Your previous opt-out is active. Choose dates to set your return.</p><% end %>
     <% Array(pref["pauses"]).sort.each do |first, last| %>
@@ -74,10 +103,11 @@
   </details>
   <% day_choice = pref["preferred_day"].presence_in(@roster.days) %>
   <% period_choice = pref["preferred_period"].presence %>
+  <% max_per_week = pref["max_shifts_per_week"].presence_in(%w[1 2 3]) %>
   <% partner_name = @members.fetch(pref["partner_id"], "former librarian") %>
   <% partner_summary = "#{pref["partner_mode"] == "only" ? "Only" : "Prefer"} with #{partner_name}" if pref["partner_mode"] %>
   <details id="shift-preferences" <%= "open" if params[:panel] == "preferences" %>>
-    <summary>Shift preferences <small><%= [day_choice || "Any day", period_choice || "Either shift", partner_summary].compact.join(" · ") %></small></summary>
+    <summary>Shift preferences <small><%= [day_choice || "Any day", period_choice || "Either shift", ("Max #{max_per_week}/wk" if max_per_week), partner_summary].compact.join(" · ") %></small></summary>
     <% [["Day", "preferred_day", @roster.days, day_choice, "Any day"], ["Shift", "preferred_period", %w[Morning Afternoon], period_choice, "Either shift"]].each do |label, field, options, current, any| %>
       <fieldset class="el-roster__choices"><legend><%= label %></legend>
         <% ([""] + options).each do |value| %>
@@ -85,10 +115,29 @@
         <% end %>
       </fieldset>
     <% end %>
+    <fieldset class="el-roster__choices"><legend>Max shifts per week</legend>
+      <%= button_to("No limit", endpoint, params: {operation: "preference", field: "max_shifts_per_week", value: ""}, aria: {pressed: max_per_week.nil?}) %>
+      <% %w[1 2 3].each do |n| %>
+        <%= button_to(n, endpoint, params: {operation: "preference", field: "max_shifts_per_week", value: n}, aria: {pressed: max_per_week == n}) %>
+      <% end %>
+    </fieldset>
+    <% allow_consecutive = pref["consecutive_weekends"] == "allow" %>
+    <fieldset class="el-roster__choices"><legend>Consecutive weekends</legend>
+      <%= button_to("Avoid", endpoint, params: {operation: "preference", field: "consecutive_weekends", value: ""}, aria: {pressed: !allow_consecutive}) %>
+      <%= button_to("OK", endpoint, params: {operation: "preference", field: "consecutive_weekends", value: "allow"}, aria: {pressed: allow_consecutive}) %>
+    </fieldset>
     <%= form_tag endpoint do %>
       <%= hidden_field_tag :operation, "partner_preference" %>
       <fieldset class="el-roster__pairing"><legend>Shift partner</legend>
-        <label><span class="el-roster__sr-only">Pairing preference</span> <%= select_tag :partner_mode, options_for_select([["No preference", "none"], ["Prefer to work with", "prefer"], ["Only roster me with", "only"]], pref["partner_mode"] || "none") %></label>
+        <% current_mode = pref["partner_mode"] || "none" %>
+        <div class="el-roster__mode-row">
+          <% [["none", "None"], ["prefer", "Prefer"], ["only", "Only"]].each do |val, label| %>
+            <label class="el-roster__radio-btn">
+              <%= radio_button_tag :partner_mode, val, current_mode == val %>
+              <span><%= label %></span>
+            </label>
+          <% end %>
+        </div>
         <label>Librarian <%= select_tag :partner_id, options_for_select(@members.except(@actor).sort_by(&:last).map { |id, name| [name, id] }, pref["partner_id"]), include_blank: "Choose a librarian" %></label>
         <button>Save pairing</button>
       </fieldset>
@@ -102,15 +151,7 @@
       <label><%= check_box_tag :swap_alerts, "1", pref["swap_alerts"] %> Message me about swaps I can claim</label>
       <button>Save notifications</button>
     <% end %>
-  </details>
-  <details id="review-dates" <%= "open" if params[:panel] == "review" %>>
-    <summary>Confirm availability <small><%= "Checked through #{pref["through"]}" if pref["through"] %></small></summary>
-    <p>Check the calendar and mark any dates you’re unavailable. Then enter the last date you checked.</p>
-    <%= form_tag endpoint do %>
-      <%= hidden_field_tag :operation, "review_dates" %>
-      <label>Last date you checked <%= date_field_tag :through, pref["through"], min: @today, required: true %></label>
-      <button>Save date</button>
-  <% end %></details></section>
+  </details></section>
 <% end %>
 <% if @can_manage %>
   <details class="el-roster__card" id="library-closures"<%= " open" if params[:panel] == "closures" %>><summary>Library closures</summary>
@@ -220,10 +261,28 @@
   </table></div>
 </details>
 <details class="el-roster__card"><summary>Dates checked</summary>
-<% @members.reject { |id, _| @roster.paused?(id, @today) }.sort_by(&:last).each do |id, name| %>
-  <% through = @roster.preference(id)["through"] %>
-  <p><strong><%= name %></strong> · <%= through.present? ? "Checked through #{through}" : "No date saved" %></p>
-<% end %></details>
+  <% active_checked = @members.reject { |id, _| @roster.paused?(id, @today) }.map do |id, name|
+    through = @roster.preference(id)["through"].to_s
+    confirmed = through.present? && through >= @today
+    { name: name, through: through, confirmed: confirmed }
+  end.sort_by { |r| [r[:confirmed] ? 1 : 0, r[:confirmed] ? r[:through] : "", r[:name].downcase] } %>
+  <% confirmed_count = active_checked.count { |r| r[:confirmed] } %>
+  <% pending_count = active_checked.size - confirmed_count %>
+  <p class="el-roster__checked-summary">
+    <% if pending_count > 0 %><strong><%= pending_count %> still to confirm</strong> · <% end %>
+    <%= confirmed_count %> of <%= active_checked.size %> active librarians confirmed
+  </p>
+  <div class="el-roster__scroll"><table class="el-roster__checked-table" aria-label="Dates checked">
+    <thead><tr><th scope="col">Librarian</th><th scope="col">Status</th><th scope="col">Checked through</th></tr></thead>
+    <tbody><% active_checked.each do |row| %>
+      <tr>
+        <th scope="row"><%= row[:name] %></th>
+        <td><% if row[:confirmed] %>Confirmed<% else %><span class="el-roster__checked-need"><%= row[:through].present? ? "Expired" : "Needs check" %></span><% end %></td>
+        <td<%= ' class="el-roster__checked-muted"'.html_safe unless row[:confirmed] %>><%= row[:through].present? ? Date.iso8601(row[:through]).strftime("%-d %b %Y") : "—" %></td>
+      </tr>
+    <% end %></tbody>
+  </table></div>
+</details>
 <% end %>
 <% if current_user.admin? %><details class="el-roster__card"><summary>Roster days</summary>
 <%= form_tag endpoint do %>
