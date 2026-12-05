@@ -222,15 +222,15 @@ class LibraryRoster
     when "volunteer"
       day = valid_day(params[:day])
       period = params[:period].to_s
-      raise Discourse::InvalidParameters unless PERIODS.include?(period)
+      raise Discourse::InvalidParameters if !PERIODS.include?(period)
       date = Date.iso8601(day)
-      raise Discourse::InvalidParameters unless days.include?(date.strftime("%A"))
+      raise Discourse::InvalidParameters if !days.include?(date.strftime("%A"))
       key = "#{day}/#{period}"
       raise Discourse::InvalidAccess unless eligible?(actor, key)
       raise Discourse::InvalidParameters unless upcoming_shift?(key) && !sessions.key?(day)
       shift = sessions[key] ||= { "seats" => [{}, {}], "volunteered" => true }
       raise Discourse::InvalidParameters if shift["closed"]
-      return if shift["seats"].any? { |seat| seat["user"] == actor }
+      return if shift["seats"].any? { |entry| entry["user"] == actor }
       seat = shift["seats"].find { |entry| !entry["user"] }
       raise Discourse::InvalidParameters unless seat && compatible_pair?(shift["seats"].filter_map { |entry| entry["user"] } + [actor])
       notes[week_start(date).iso8601] ||= ""
