@@ -332,7 +332,7 @@ RSpec.describe "Library roster" do
 
   it "lets managers manually schedule and remove librarians, and librarians propose direct swaps" do
     other = Fabricate(:user)
-    group.add(other)
+    librarians.add(other)
     sunday = (Date.iso8601(saturday) + 1).iso8601
 
     sign_in(admin)
