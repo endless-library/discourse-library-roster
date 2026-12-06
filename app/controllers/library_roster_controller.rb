@@ -150,7 +150,7 @@ class LibraryRosterController < ApplicationController
     end
     if request.format.json?
       @ember_fragment = true
-      html = render_to_string(template: "library_roster/index", layout: false)
+      html = render_to_string(template: "library_roster/index", layout: false, formats: [:html])
       url =
         if request.get?
           request.fullpath.sub(/\.json(?=\?|\z)/, "")
