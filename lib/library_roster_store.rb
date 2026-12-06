@@ -68,9 +68,9 @@ module LibraryRosterStore
       raw = "#{title}\n\n[date=#{day} timezone=\"#{SiteSetting.library_roster_timezone}\"]"
       post = Post.find_by(id: session["post"])
       if post
-        post.revise(Discourse.system_user, { raw: raw }) if post.raw != raw
+        post.revise(Discourse.system_user, { raw: raw }, bypass_bump: true) if post.raw != raw
       else
-        post = PostCreator.create!(Discourse.system_user, topic_id: calendar.id, raw: raw, skip_validations: true)
+        post = PostCreator.create!(Discourse.system_user, topic_id: calendar.id, raw: raw, skip_validations: true, no_bump: true)
         session["post"] = post.id
         new_post_ids[key] = post.id
       end

@@ -25,10 +25,11 @@ module LibraryRosterPersonalEvent
       event_markup(day, period)
     end
     if post
-      post.revise(Discourse.system_user, { raw: raw }) unless post.raw == raw
+      post.revise(Discourse.system_user, { raw: raw }, bypass_bump: true) unless post.raw == raw
     else
       post = PostCreator.create!(Discourse.system_user, category: calendar.category_id, title: title,
-                                                        raw: raw, skip_validations: true)
+                                                        raw: raw, skip_validations: true, no_bump: true)
+      post.topic.update_columns(visible: false)
       session["event_post"] = post.id
     end
 
