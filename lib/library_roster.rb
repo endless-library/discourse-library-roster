@@ -366,6 +366,7 @@ class LibraryRoster
       count = Integer(params[:weeks].to_s, exception: false)
       raise Discourse::InvalidParameters unless day >= @today && (1..52).cover?(count)
       new_keys = []
+      previous_automatic = Hash.new { |h, k| h[k] = [] }
       (count * 7).times do |offset|
         date = first + offset
         next if !days.include?(date.strftime("%A"))
@@ -378,7 +379,12 @@ class LibraryRoster
             next if existing["closed"]
             unless existing["advance_signup"] || existing["volunteered"]
               next unless params[:regenerate] == "1"
-              existing["seats"].each { |entry| entry["user"] = nil if entry.delete("automatic") }
+              existing["seats"].each do |entry|
+                if entry.delete("automatic")
+                  previous_automatic[shift_key] << entry["user"] if entry["user"]
+                  entry["user"] = nil
+                end
+              end
             end
             existing.delete("advance_signup")
             existing.delete("volunteered")
@@ -390,7 +396,7 @@ class LibraryRoster
           end
         end
       end
-      assign_new_shifts(new_keys.select { |shift_key| sessions[shift_key]["seats"].any? { |entry| entry["user"].nil? } })
+      assign_new_shifts(new_keys.select { |shift_key| sessions[shift_key]["seats"].any? { |entry| entry["user"].nil? } }, keep: previous_automatic)
       discard_invalid_swaps
       return new_keys
     when "assign_seat"
@@ -526,7 +532,7 @@ class LibraryRoster
     end
   end
 
-  def assign_new_shifts(keys)
+  def assign_new_shifts(keys, keep: {})
     return if keys.empty?
     load = workload
     weekly = Hash.new(0)
@@ -548,7 +554,7 @@ class LibraryRoster
     plan = if modes.include?("only")
       paired
     else
-      flow_plan = allocate_seats(keys, load, weekly, daily)
+      flow_plan = allocate_seats(keys, load, weekly, daily, keep: keep)
       paired ? [paired, flow_plan].min_by { |option| allocation_score(option, load, weekly, daily) } : flow_plan
     end
     plan = reduce_consecutive_weekends(plan, load, weekly, daily)
@@ -562,12 +568,12 @@ class LibraryRoster
     end
   end
 
-  def allocate_seats(keys, load, weekly, daily)
+  def allocate_seats(keys, load, weekly, daily, keep: {})
     flow = LibraryRosterAllocator.new
     sink = flow.node
     # Each weight makes its objective dominate all lower-priority costs.
     seats = keys.size * 2
-    week_weight = 4 * seats + 1
+    week_weight = 8 * seats + 1
     load_weight = 2 * week_weight * (seats * (weekly.values.max.to_i + 14) + 1)
     # A repeat must cost more than any change in total workload or preferences.
     repeat_weekend = load_weight * seats * (load.values.map { |row| row[:rostered] }.max.to_i + seats + 2)
@@ -622,7 +628,7 @@ class LibraryRoster
           flow.connect(n, destination, seats, repeat_day)
           n
         end
-        penalty = preference_cost(id, weekday, period)
+        penalty = preference_cost(id, weekday, period) * 2 - (keep[key]&.include?(id) ? 1 : 0)
         [id, flow.connect(shift, person_day, 1, penalty)]
       end
       needed.times { break unless flow.fill(shift, sink) }
