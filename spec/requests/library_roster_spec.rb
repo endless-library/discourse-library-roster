@@ -314,4 +314,49 @@ RSpec.describe "Library roster" do
     expect(response).to have_http_status(:forbidden)
     expect(LibraryRosterStore.read(LibraryRosterStore.members).last.sessions).to be_empty
   end
+
+  it "exports rostered shifts as CSV only for roster managers" do
+    sign_in(admin)
+    post "/library-roster", params: { operation: "manual_schedule", day: saturday, period: "Morning", user: librarian.id.to_s }
+    expect(response).to have_http_status(:see_other)
+
+    get "/library-roster/export.csv"
+    expect(response).to have_http_status(:ok)
+    expect(response.media_type).to eq("text/csv")
+    expect(response.body).to include("date,shift,username", "#{saturday},Morning,#{librarian.username}")
+
+    sign_in(librarian)
+    get "/library-roster/export.csv"
+    expect(response).to have_http_status(:forbidden)
+  end
+
+  it "lets managers manually schedule and remove librarians, and librarians propose direct swaps" do
+    other = Fabricate(:user)
+    group.add(other)
+    sunday = (Date.iso8601(saturday) + 1).iso8601
+
+    sign_in(admin)
+    post "/library-roster", params: { operation: "manual_schedule", day: saturday, period: "Morning", user: librarian.id.to_s }
+    post "/library-roster", params: { operation: "manual_schedule", day: sunday, period: "Morning", user: other.id.to_s }
+    expect(response).to have_http_status(:see_other)
+
+    sign_in(librarian)
+    post "/library-roster", params: { operation: "propose_swap", offered: "#{saturday}/Morning", target: "#{other.id}|#{sunday}/Morning" }
+    expect(response).to have_http_status(:see_other)
+
+    sign_in(other)
+    swap_id = LibraryRosterStore.read(LibraryRosterStore.members).last.swaps.keys.first
+    expect(swap_id).to be_present
+    post "/library-roster", params: { operation: "accept_swap", id: swap_id }
+    expect(response).to have_http_status(:see_other)
+
+    roster = LibraryRosterStore.read(LibraryRosterStore.members).last
+    expect(roster.sessions.dig("#{saturday}/Morning", "seats").map { |s| s["user"] }).to include(other.id.to_s)
+    expect(roster.sessions.dig("#{sunday}/Morning", "seats").map { |s| s["user"] }).to include(librarian.id.to_s)
+
+    sign_in(admin)
+    post "/library-roster", params: { operation: "assign_seat", shift: "#{saturday}/Morning", seat: 0, user: "" }
+    expect(response).to have_http_status(:see_other)
+    expect(LibraryRosterStore.read(LibraryRosterStore.members).last.sessions.dig("#{saturday}/Morning", "seats").first["user"]).to be_nil
+  end
 end
