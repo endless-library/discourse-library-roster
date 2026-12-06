@@ -5,7 +5,7 @@
   shift = @roster.sessions[other_key]
   next [] if shift["closed"]
   other_day, other_period = other_key.split("/")
-  label_date = Date.iso8601(other_day).strftime("%-d %b")
+  label_date = Date.iso8601(other_day).strftime("%-d %B")
   shift["seats"].filter_map { |seat| seat["user"] }.uniq.sort_by { |id| @names[id].to_s.downcase }.filter_map do |other_id|
     next unless @roster.swap_possible?(@actor, key, other_id, other_key)
     ["#{label_date} · #{other_period || 'All day'} (#{@names[other_id]})", "#{other_id}|#{other_key}"]

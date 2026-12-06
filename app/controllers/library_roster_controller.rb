@@ -84,9 +84,6 @@ class LibraryRosterController < ApplicationController
   rescue LibraryRoster::GuestLinkConflict => error
     flash[:guest_link_error] = error.message
     redirect_to "#{Discourse.base_path}/library-roster?panel=guests#guest-volunteers", status: :see_other
-  rescue Discourse::InvalidParameters => error
-    flash[:roster_status] = error.message.presence || "Could not save change."
-    redirect_back fallback_location: "#{Discourse.base_path}/library-roster", status: :see_other
   end
 
   private
@@ -109,10 +106,17 @@ class LibraryRosterController < ApplicationController
       @views.merge!("availability" => "Availability", "shifts" => "My shifts", "swaps" => "Swaps")
     end
     @views["manage"] = "Manage roster" if @can_manage
-    @tools = { "generate" => "Generate shifts", "closures" => "Library closures", "workload" => "Workload",
-               "guests" => "Guest volunteers", "unavailable" => "Who’s unavailable", "reviews" => "Availability reviews" }
+    @tools = {
+      "generate" => "Generate shifts",
+      "assignments" => "Edit assignments",
+      "reviews" => "Availability reviews",
+      "unavailable" => "Who’s unavailable",
+      "workload" => "Workload",
+      "closures" => "Library closures",
+      "guests" => "Guest volunteers",
+      "import" => "Import & export",
+    }
     @tools["days"] = "Library open days" if current_user.admin?
-    @tools.merge!("import" => "Import history", "assignments" => "Edit assignments")
     @tool = (tool || params[:tool]).presence_in(@tools.keys) || "generate"
     legacy_tool = { "guests" => "guests", "closures" => "closures", "scheduled" => "assignments" }[params[:panel]]
     @tool = legacy_tool if legacy_tool && @can_manage

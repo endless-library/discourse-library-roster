@@ -147,11 +147,16 @@ class ViewContext
     @views["manage"] = "Manage roster" if @can_manage
 
     @tools = {
-      "generate" => "Generate shifts", "closures" => "Library closures", "workload" => "Workload",
-      "guests" => "Guest volunteers", "unavailable" => "Who’s unavailable", "reviews" => "Availability reviews",
+      "generate" => "Generate shifts",
+      "assignments" => "Edit assignments",
+      "reviews" => "Availability reviews",
+      "unavailable" => "Who’s unavailable",
+      "workload" => "Workload",
+      "closures" => "Library closures",
+      "guests" => "Guest volunteers",
+      "import" => "Import & export",
     }
     @tools["days"] = "Library open days" if @current_user.admin?
-    @tools.merge!("import" => "Import history", "assignments" => "Edit assignments")
 
     @tool = params[:tool].presence_in(@tools.keys) || "generate"
     legacy_tool = { "guests" => "guests", "closures" => "closures", "scheduled" => "assignments" }[params[:panel]]

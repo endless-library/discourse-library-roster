@@ -41,13 +41,16 @@
   <%= hidden_field_tag :operation, "manual_schedule" %>
   <label>Date <%= date_field_tag :day, nil, required: true, min: @today %></label>
   <label>Shift <%= select_tag :period, options_for_select(LibraryRoster::PERIODS) %></label>
-  <label>Librarian <%= select_tag :user, options_for_select(@members.sort_by { |_, name| name.downcase }.map { |id, name| [name, id] }), include_blank: "Open shift (no one yet)" %></label>
-  <button>Schedule</button>
+  <label>Librarian <%= select_tag :user, options_for_select(@members.sort_by { |_, name| name.downcase }.map { |id, name| [name, id] }), include_blank: "Open shift" %></label>
+  <button class="el-roster__primary-btn">Schedule</button>
 <% end %>
-<% if @roster.sessions.empty? %><p>No shifts scheduled.</p><% else %>
+<% editable_days = @roster.sessions.keys.filter_map { |key| key.split("/").first if key.include?("/") }.uniq.sort.select do |day|
+  day >= @today && LibraryRoster::PERIODS.any? { |period| (s = @roster.sessions["#{day}/#{period}"]) && !s["closed"] && @roster.upcoming_shift?("#{day}/#{period}") }
+end %>
+<% if editable_days.empty? %><p>No upcoming shifts scheduled.</p><% else %>
 <div class="el-roster__scroll"><table>
 <thead><tr><th>Date</th><th>Morning</th><th>Afternoon</th></tr></thead><tbody>
-<% @roster.sessions.keys.filter_map { |key| key.split("/").first if key.include?("/") }.uniq.sort.each do |day| %>
+<% editable_days.each do |day| %>
 <tr><th scope="row"><%= Date.iso8601(day).strftime("%-d %B %Y") %></th>
 <% LibraryRoster::PERIODS.each do |period| %>
   <% key = "#{day}/#{period}" %><% shift = @roster.sessions[key] %>
@@ -87,14 +90,17 @@
 </section>
 <% end %>
 <% if @tool == "import" %>
-<section class="el-roster__tool"><h2>Import &amp; export CSV</h2>
-  <p><%= link_to "Export roster CSV", "#{endpoint}/export.csv" %></p>
-  <h3>Import roster history</h3>
-  <%= form_tag "#{endpoint}/history", multipart: true do %>
+<section class="el-roster__tool"><h2>Import &amp; export</h2>
+  <div class="el-roster__export-box">
+    <p>Download all rostered shifts as a CSV file.</p>
+    <%= link_to "Export roster CSV", "#{endpoint}/export.csv", class: "el-roster__button-link" %>
+  </div>
+  <h3>Import past shifts</h3>
+  <%= form_tag "#{endpoint}/history", multipart: true, class: "el-roster__import-form" do %>
     <label>CSV file <input type="file" name="file" accept=".csv,text/csv" required></label>
-    <button>Preview import</button>
+    <button class="el-roster__primary-btn">Preview import</button>
   <% end %>
-  <p>Upload the weekend sheet with Saturday, Sunday and paired Sat Morning through Sun Afternoon columns, or use one row per assignment as below. Use a current librarian username or guest roster name.</p>
+  <p class="el-roster__preference-help">Upload the weekend sheet with Saturday, Sunday and paired Sat Morning through Sun Afternoon columns, or one row per assignment:</p>
   <pre>date,shift,username
 2026-11-07,Morning,example</pre>
   <%= render "library_roster/history" if @preview %>
@@ -125,7 +131,7 @@
     <table>
       <thead><tr><th scope="col">Date</th><th scope="col">Shift</th><th scope="col">Unavailable</th></tr></thead>
       <tbody><% rows.each do |day, period, names| %>
-        <tr><th scope="row"><%= Date.iso8601(day).strftime("%-d %b %Y") %></th><td><%= period || "All day" %></td><td><%= names.join(", ") %></td></tr>
+        <tr><th scope="row"><%= Date.iso8601(day).strftime("%-d %B %Y") %></th><td><%= period || "All day" %></td><td><%= names.join(", ") %></td></tr>
       <% end %></tbody>
     </table>
   <% end %>
@@ -155,7 +161,7 @@
       <tr>
         <th scope="row"><%= row[:name] %></th>
         <td><% if row[:paused] %><span class="el-roster__checked-muted">Opted out</span><% elsif row[:confirmed] %>Up to date<% else %><span class="el-roster__checked-need"><%= row[:through].present? ? "Review incomplete" : "Not yet reviewed" %></span><% end %></td>
-        <td<%= ' class="el-roster__checked-muted"'.html_safe unless row[:confirmed] %>><%= row[:paused] ? "-" : (row[:through].present? ? Date.iso8601(row[:through]).strftime("%-d %b %Y") : "-") %></td>
+        <td<%= ' class="el-roster__checked-muted"'.html_safe unless row[:confirmed] %>><%= row[:paused] ? "-" : (row[:through].present? ? Date.iso8601(row[:through]).strftime("%-d %B %Y") : "-") %></td>
       </tr>
     <% end %></tbody>
   </table></div>

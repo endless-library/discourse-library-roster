@@ -10,8 +10,8 @@
       <%= hidden_field_tag :seat, idx %>
       <% other = shift["seats"].each_with_index.filter_map { |s, i| s["user"] if i != idx } %>
       <% options = @members.select { |id, _| !other.include?(id) && (id == seat["user"] || @roster.weekday_available?(id, weekday)) }.sort_by { |_, name| name.downcase }.map { |id, name| [name, id] } %>
-      <%= select_tag :user, options_for_select(options, seat["user"].to_s), prompt: (seat["user"].blank? ? "Unassigned" : nil), aria: { label: "#{key.tr('/', ' ')} seat #{idx + 1}" } %>
-      <button>Save</button>
+      <%= select_tag :user, options_for_select(options, seat["user"].to_s), prompt: (seat["user"].blank? ? "Unassigned" : nil), data: { auto_submit: true }, aria: { label: "#{key.tr('/', ' ')} seat #{idx + 1}" } %>
+      <noscript><button>Save</button></noscript>
     <% end %>
     <% if seat["user"].present? %>
       <%= button_to "×", endpoint, form_class: "el-roster__seat-remove", params: { operation: "assign_seat", shift: key, seat: idx, user: "" }, title: "Remove #{@names[seat['user']]}", aria: { label: "Remove #{@names[seat['user']]} from #{key.tr('/', ' ')}" } %>
@@ -21,7 +21,7 @@
     <div><%= @names[seat["user"]] || "Coverage needed" %></div>
   <% end %>
 <% end %>
-<% if upcoming %>
+<% if upcoming && !editable %>
   <% assigned = shift["seats"].filter_map { |seat| seat["user"] } %>
   <% if assigned.include?(@actor) && @members.key?(@actor) %>
     <% offer_id = @roster.offers.find { |_, offer| offer.values_at("from", "offered") == [@actor, key] }&.first %>

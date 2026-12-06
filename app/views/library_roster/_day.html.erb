@@ -26,13 +26,11 @@
     <% ids = Array(shift&.dig("seats")).map { |seat| seat["user"] } %>
     <% blocked = member && @roster.blocked?(@actor, key) %>
     <% period = periods[index] %>
-    <% toggle = selectable.include?(key) && (!usual || blocked) %>
-    <div class="el-roster__slot <%= 'blocked' if blocked %> <%= 'usual' if usual && !blocked && !ids.include?(@actor) && !shift&.dig('closed') %>">
+    <% slot_usual = member && !@roster.shift_available?(@actor, date.strftime("%A"), period) %>
+    <% toggle = selectable.include?(key) && (!slot_usual || blocked) %>
+    <div class="el-roster__slot <%= 'blocked' if blocked %> <%= 'usual' if slot_usual && !blocked && !ids.include?(@actor) && !shift&.dig('closed') %>">
       <% slot_label = capture do %>
-        <strong><%= index.zero? ? "AM" : "PM" %></strong><span class="el-roster__people">
-        <% if shift&.dig("closed") %>Library closed<% elsif ids.compact.any? %>
-          <% ids.each_with_index do |id, i| %><% if i.positive? %><span class="el-roster__amp"> &amp; </span><% end %><span class="el-roster__person"><% if id == @actor %><b><%= @names[id] %> (you)</b><% else %><%= @names[id] || "Open" %><% end %></span><% end %>
-        <% end %></span>
+        <strong><%= index.zero? ? "AM" : "PM" %></strong><span class="el-roster__people"><% if shift&.dig("closed") %>Library closed<% elsif ids.compact.any? %><% ids.each_with_index do |id, i| %><% if i.positive? %><span class="el-roster__amp"> &amp; </span><% end %><span class="el-roster__person"><% if id == @actor %><b><%= @names[id] %> (you)</b><% else %><%= @names[id] || "Open" %><% end %></span><% end %><% else %>&nbsp;<% end %></span>
       <% end %>
       <% if toggle %>
         <%= button_to endpoint, params: {operation: blocked ? "unblock" : "block", day: day, period: period, calendar_toggle: "1"}, class: "el-roster__slot-label", aria: {label: "#{day} #{period}, #{ids.compact.map { |id| @names[id] }.join(' and ')}, mark #{blocked ? 'available' : 'unavailable'}", pressed: blocked} do %><%= slot_label %><% end %>

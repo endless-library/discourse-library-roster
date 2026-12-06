@@ -26,7 +26,7 @@
     }
   } catch {}
   roster.addEventListener("change", event => {
-    if (event.target.matches("[data-notification] input[type=checkbox]")) event.target.form.requestSubmit();
+    if (event.target.matches("[data-notification] input[type=checkbox], [data-auto-submit]")) event.target.form.requestSubmit();
     if (event.target.matches("[data-partner-form] input[name=partner_mode]")) {
       const form = event.target.form;
       const active = event.target.value !== "none";

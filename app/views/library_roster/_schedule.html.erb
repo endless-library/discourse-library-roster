@@ -7,7 +7,7 @@
   <% if @proposed.empty? %>
     <p>No new shifts for these dates.</p>
   <% else %>
-    <% date_range = [@generated_from, @generated_through].uniq.map { |day| Date.iso8601(day).strftime("%-d %b %Y") }.join(" – ") %>
+    <% date_range = [@generated_from, @generated_through].uniq.map { |day| Date.iso8601(day).strftime("%-d %B %Y") }.join(" – ") %>
     <p class="el-roster__preview-range"><%= pluralize(@proposed.size, "shift") %>, <%= date_range %></p>
     <% if @regenerate %>
       <p>Publishing may change automatic assignments. Volunteers and older bookings keep their places.</p>
@@ -19,7 +19,7 @@
           <% @proposed.keys.map { |key| key.split("/").first }.uniq.sort.each do |day| %>
             <% date = Date.iso8601(day) %>
             <tr>
-              <th scope="row"><time datetime="<%= day %>"><%= date.strftime("%-d %b") %></time><small><%= date.strftime("%A") %></small></th>
+              <th scope="row"><time datetime="<%= day %>"><%= date.strftime("%-d %B") %></time><small><%= date.strftime("%A") %></small></th>
               <% LibraryRoster::PERIODS.each do |period| %>
                 <% names = @proposed["#{day}/#{period}"] %>
                 <td><%= names ? names.map { |name| name || "Coverage needed" }.join(" & ") : "-" %></td>
@@ -34,7 +34,7 @@
         <summary>Availability still to check (<%= pluralize(@unchecked_librarians.size, "librarian") %>)</summary>
         <ul>
           <% @unchecked_librarians.group_by(&:last).each do |through, entries| %>
-            <li><strong><%= through.present? ? "Reviewed through #{Date.iso8601(through).strftime("%-d %b %Y")}" : "No review yet" %></strong> <%= entries.map(&:first).join(", ") %></li>
+            <li><strong><%= through.present? ? "Reviewed through #{Date.iso8601(through).strftime("%-d %B %Y")}" : "No review yet" %></strong> <%= entries.map(&:first).join(", ") %></li>
           <% end %>
         </ul>
       </details>
