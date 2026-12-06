@@ -166,6 +166,7 @@ html:has(.el-roster) { scrollbar-gutter: stable; }
         button { width: 100%; line-height: 1.25; text-align: center; }
         button span { display: block; font-size: .8em; color: var(--primary-medium); }
         button[aria-pressed="true"] { background: var(--primary); color: var(--secondary); border-color: var(--primary); }
+    button[aria-pressed="true"]:hover { background: var(--primary-high); color: var(--secondary); border-color: var(--primary-high); }
         button[aria-pressed="true"] span { color: inherit; opacity: .8; }
       }
 
@@ -215,6 +216,11 @@ html:has(.el-roster) { scrollbar-gutter: stable; }
     background: var(--primary);
     color: var(--secondary);
     border-color: var(--primary);
+  }
+  &__choices button[aria-pressed="true"]:hover {
+    background: var(--primary-high);
+    color: var(--secondary);
+    border-color: var(--primary-high);
   }
 
   &__pairing {
@@ -349,6 +355,7 @@ html:has(.el-roster) { scrollbar-gutter: stable; }
   &__range input { min-width: 0; width: 100%; }
   &__generate-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem .875rem; }
   &__generate button, &__proposal button, button.el-roster__days-save { color: var(--secondary); background: var(--tertiary); border-color: var(--tertiary); }
+  &__generate button:hover, &__proposal button:hover, button.el-roster__days-save:hover { color: var(--secondary); background: var(--tertiary-hover, var(--tertiary)); border-color: var(--tertiary-hover, var(--tertiary)); }
 
   &__proposal {
     max-width: 52rem;
