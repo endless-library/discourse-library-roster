@@ -14,6 +14,7 @@ after_initialize do
   require_relative "jobs/scheduled/library_roster_shift_reminders"
 
   Discourse::Application.routes.append do
+    get "/library-roster/export.csv" => "library_roster#export"
     post "/library-roster/history" => "library_roster#history"
     get "/library-roster" => "library_roster#index"
     post "/library-roster" => "library_roster#update"

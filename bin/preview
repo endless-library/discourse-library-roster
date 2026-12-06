@@ -5,6 +5,7 @@
 # Runs the real ERB views, SCSS stylesheet, and lib/ backend with zero external gems.
 # Usage: ruby bin/preview  (or PORT=4567 ruby bin/preview)
 
+require "csv"
 require "socket"
 require "erb"
 require "date"
@@ -566,6 +567,21 @@ loop do
 
     if path == "/library-roster.css"
       send_response(client, "200 OK", "text/css; charset=utf-8", compile_scss)
+    elsif path == "/library-roster/export.csv"
+      roster = LibraryRoster.new(state, MEMBERS.dup, TODAY)
+      csv = CSV.generate do |rows|
+        rows << %w[date shift username]
+        roster.sessions.keys.select { |key| key.include?("/") }.sort_by { |key| [key.split("/").first, key.end_with?("/Afternoon") ? 1 : 0] }.each do |key|
+          shift = roster.sessions[key]
+          next if shift["closed"]
+          day, period = key.split("/")
+          shift["seats"].each do |seat|
+            next unless seat["user"]
+            rows << [day, period, roster.members[seat["user"]] || seat["user"]]
+          end
+        end
+      end
+      client.write("HTTP/1.1 200 OK\r\nContent-Type: text/csv; charset=utf-8\r\nContent-Disposition: attachment; filename=\"library-roster.csv\"\r\nContent-Length: #{csv.bytesize}\r\nConnection: close\r\n\r\n#{csv}")
     elsif path == "/switch-user" && method == "POST"
       actor_val = raw_query["actor"].first
       current_actor = actor_val if MEMBERS.key?(actor_val)

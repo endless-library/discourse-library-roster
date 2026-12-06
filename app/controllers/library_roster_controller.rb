@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "csv"
 require "digest"
 require "json"
 
@@ -12,6 +13,26 @@ class LibraryRosterController < ApplicationController
 
   def index
     render_roster
+  end
+
+  def export
+    raise Discourse::InvalidAccess unless @can_manage
+    _, roster = LibraryRosterStore.read(@members)
+    ids = roster.sessions.values.flat_map { |s| s["seats"].filter_map { |seat| seat["user"] } }.uniq
+    names = User.where(id: ids - roster.members.keys).pluck(:id, :username).to_h.transform_keys(&:to_s).merge(roster.members)
+    csv = CSV.generate do |rows|
+      rows << %w[date shift username]
+      roster.sessions.keys.select { |key| key.include?("/") }.sort_by { |key| [key.split("/").first, key.end_with?("/Afternoon") ? 1 : 0] }.each do |key|
+        shift = roster.sessions[key]
+        next if shift["closed"]
+        day, period = key.split("/")
+        shift["seats"].each do |seat|
+          next unless seat["user"]
+          rows << [day, period, names[seat["user"]] || seat["user"]]
+        end
+      end
+    end
+    send_data csv, filename: "library-roster.csv", type: "text/csv; charset=utf-8"
   end
 
   def history

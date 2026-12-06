@@ -87,7 +87,9 @@
 </section>
 <% end %>
 <% if @tool == "import" %>
-<section class="el-roster__tool"><h2>Import roster history</h2>
+<section class="el-roster__tool"><h2>Import &amp; export CSV</h2>
+  <p><%= link_to "Export roster CSV", "#{endpoint}/export.csv" %></p>
+  <h3>Import roster history</h3>
   <%= form_tag "#{endpoint}/history", multipart: true do %>
     <label>CSV file <input type="file" name="file" accept=".csv,text/csv" required></label>
     <button>Preview import</button>
