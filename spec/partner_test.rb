@@ -123,7 +123,7 @@ class PartnerTest < Minitest::Test
         choices = (0..2).flat_map { |n| available.combination(n).to_a }.select do |team|
           team.all? { |id| rules[id][0] != "only" || team.include?(rules[id][1]) }
         end
-        assert_includes choices, assigned, context
+        assert_includes choices, assigned.sort, context
         assert_equal choices.map(&:size).max, assigned.size, context
       end
       published = Marshal.load(Marshal.dump(@roster.sessions))

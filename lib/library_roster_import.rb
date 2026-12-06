@@ -102,6 +102,7 @@ class LibraryRosterImport
     else
       seat = shift["seats"].find { |entry| entry["user"].nil? }
       raise Invalid, "#{key} already has two librarians." unless seat
+      seat.delete("automatic")
       seat["user"] = id
       @added += 1
     end

@@ -4,12 +4,82 @@ require "minitest/autorun"
 require "date"
 require_relative "../lib/library_roster"
 
+module Discourse
+  class InvalidAccess < StandardError; end unless defined?(InvalidAccess)
+  class InvalidParameters < StandardError; end unless defined?(InvalidParameters)
+end
+
 class RotationTest < Minitest::Test
   def setup
     @sat = "2026-12-05"
     @users = (1..8).to_h { |i| [i.to_s, "user#{i}"] }
     @roster = LibraryRoster.new({}, @users, @sat)
     @roster.change("schedule", "1", true, day: @sat, weeks: "10")
+  end
+
+  def test_calendar_excludes_booked_started_and_closed_periods
+    roster = LibraryRoster.new({}, @users, @sat, shift_started: ->(key) { key.end_with?("/Morning") })
+    assert_equal ["Afternoon"], roster.calendar_periods("1", @sat)
+    roster.change("volunteer", "1", false, day: @sat, period: "Afternoon")
+    assert_empty roster.calendar_periods("1", @sat)
+    assert_equal ["Afternoon"], roster.calendar_periods("2", @sat)
+    roster.change("close_day", "1", true, day: "2026-12-06")
+    assert_empty roster.calendar_periods("1", "2026-12-06")
+    assert_empty roster.calendar_periods("1", "2026-12-07")
+  end
+
+  def test_publication_locks_advance_signups_and_preserves_volunteers
+    roster = LibraryRoster.new({}, @users, @sat)
+    key = "#{@sat}/Morning"
+    roster.change("volunteer", "1", false, day: @sat, period: "Morning", advance: "1")
+    roster.change("cover", "2", false, shift: key, advance: "1")
+    roster.change("withdraw_signup", "1", false, shift: key)
+    assert_equal [nil, "2"], roster.sessions.fetch(key)["seats"].map { |seat| seat["user"] }
+
+    roster.change("volunteer", "1", false, day: @sat, period: "Morning", advance: "1")
+    assert_includes roster.change("schedule", "1", true, day: @sat, weeks: "1"), key
+    assert_equal ["1", "2"], roster.sessions.fetch(key)["seats"].map { |seat| seat["user"] }
+    refute roster.sessions.fetch(key)["advance_signup"]
+    assert_empty roster.change("schedule", "1", true, day: @sat, weeks: "1")
+  end
+
+  def test_regeneration_replaces_only_automatic_assignments_in_range
+    roster = LibraryRoster.new({}, @users, @sat)
+    key = "#{@sat}/Morning"
+    roster.change("volunteer", "1", false, day: @sat, period: "Morning")
+    roster.change("schedule", "1", true, day: @sat, weeks: "2")
+    seats = roster.sessions.fetch(key)["seats"]
+    original_partner = seats.last.fetch("user")
+    later = Marshal.load(Marshal.dump(roster.sessions.fetch("2026-12-12/Morning")))
+    [original_partner, "1"].each do |id|
+      roster.change("weekday_availability", id, false, weekday: "Saturday", value: "0")
+    end
+    published = roster.change("schedule", "1", true, day: @sat, weeks: "1", regenerate: "1")
+    assert_includes published, key
+    assert_equal "1", seats.first["user"]
+    refute_nil seats.last["user"]
+    refute_equal original_partner, seats.last["user"]
+    assert_equal later, roster.sessions.fetch("2026-12-12/Morning")
+  end
+
+  def test_regeneration_preserves_published_cover_and_legacy_bookings
+    key = "#{@sat}/Morning"
+    state = { "sessions" => { key => { "seats" => [{ "user" => "1" }, {}] } } }
+    roster = LibraryRoster.new(state, @users, @sat)
+    roster.change("cover", "2", false, shift: key)
+    roster.change("schedule", "1", true, day: @sat, weeks: "1", regenerate: "1")
+    assert_equal %w[1 2], roster.sessions.fetch(key)["seats"].map { |seat| seat["user"] }
+  end
+
+  def test_review_target_uses_only_upcoming_published_shifts
+    roster = LibraryRoster.new({}, @users, @sat)
+    roster.change("volunteer", "1", false, day: "2027-01-09", period: "Morning")
+    roster.change("close_day", "1", true, day: "2027-01-10")
+    assert_nil roster.published_through
+    roster.change("schedule", "1", true, day: @sat, weeks: "1")
+    assert_equal "2026-12-06", roster.published_through
+    roster.change("schedule", "1", true, day: "2027-01-09", weeks: "1")
+    assert_equal "2027-01-09", roster.published_through
   end
 
   def test_weekend_block_and_balanced_pairs
@@ -76,6 +146,83 @@ class RotationTest < Minitest::Test
     assert_equal [@sat, "2026-12-06", "2026-12-09"], @roster.dates_for_week(@sat)
   end
 
+  def test_new_roster_weekdays_require_opt_in
+    state = {}
+    roster = LibraryRoster.new(state, @users, @sat)
+    roster.change_days(%w[Friday Saturday Sunday], admin: true)
+    roster = LibraryRoster.new(state, @users, @sat)
+    friday = "2026-12-11"
+    key = "#{friday}/Morning"
+
+    assert roster.weekday_available?("1", "Saturday")
+    refute roster.eligible?("1", key)
+    roster.change("schedule", "1", true, day: friday, weeks: 1)
+    assert_empty roster.sessions.fetch(key)["seats"].filter_map { |seat| seat["user"] }
+
+    roster.change("weekday_availability", "1", false, weekday: "Friday", value: "1")
+    roster.change("cover", "1", false, shift: key)
+    assert_equal ["1"], roster.sessions.fetch(key)["seats"].filter_map { |seat| seat["user"] }
+    roster.change("schedule", "1", true, day: "2026-12-18", weeks: 1)
+    assert_equal ["1"], roster.sessions.fetch("2026-12-18/Morning")["seats"].filter_map { |seat| seat["user"] }
+    refute roster.eligible?("2", key)
+  end
+
+  def test_weekday_opt_out_keeps_existing_bookings_and_blocks_new_swaps
+    offered = "#{@sat}/Morning"
+    wanted = "2026-12-06/Morning"
+    assert @roster.swap_possible?("1", offered, "5", wanted)
+
+    @roster.change("weekday_availability", "1", false, weekday: "Sunday", value: "0")
+    assert_raises(Discourse::InvalidParameters) do
+      @roster.change("weekday_availability", "1", false, weekday: "Saturday", value: "0")
+    end
+    @roster.change("notification_preferences", "1", false, shift_reminders: "1")
+
+    refute @roster.swap_possible?("1", offered, "5", wanted)
+    assert_includes @roster.sessions.fetch(offered)["seats"].filter_map { |seat| seat["user"] }, "1"
+    assert_includes @roster.reminder_recipients(offered), "1"
+    refute @roster.eligible?("1", "2026-12-20/Morning")
+  end
+
+  def test_manual_schedule_and_unschedule
+    roster = LibraryRoster.new({}, @users, @sat)
+    day = "2026-12-19"
+    key = "#{day}/Morning"
+    roster.change("manual_schedule", "1", true, day: day, period: "Morning", user: "3")
+    assert_equal ["3", nil], roster.sessions.fetch(key)["seats"].map { |seat| seat["user"] }
+
+    roster.change("manual_schedule", "1", true, day: day, period: "Morning", user: "4")
+    assert_equal ["3", "4"], roster.sessions.fetch(key)["seats"].map { |seat| seat["user"] }
+
+    assert_raises(Discourse::InvalidParameters) do
+      roster.change("manual_schedule", "1", true, day: day, period: "Morning", user: "5")
+    end
+
+    roster.change("assign_seat", "1", true, shift: key, seat: "0", user: "")
+    assert_equal [nil, "4"], roster.sessions.fetch(key)["seats"].map { |seat| seat["user"] }
+  end
+
+  def test_one_off_signup_is_preserved_without_making_other_sundays_available
+    roster = LibraryRoster.new({}, @users, @sat)
+    day = "2026-12-13"
+    key = "#{day}/Morning"
+    roster.change("weekday_availability", "1", false, weekday: "Sunday", value: "0")
+    roster.change("volunteer", "1", false, day: day, period: "Morning")
+    roster.change("schedule", "2", true, day: day, weeks: "2")
+
+    assert_equal "1", roster.sessions.fetch(key)["seats"].first["user"]
+    assert_equal [key], roster.sessions.keys.select { |k| k.start_with?(day, "2026-12-20") && roster.sessions[k]["seats"].any? { |seat| seat["user"] == "1" } }
+    refute roster.weekday_available?("1", "Sunday")
+    roster.change("block", "1", false, day: "2026-12-20", period: "Morning")
+    refute roster.available_to_volunteer?("1", "2026-12-20/Morning")
+  end
+
+  def test_existing_roster_weekdays_start_available
+    roster = LibraryRoster.new({ "roster_days" => %w[Friday Saturday] }, @users, @sat)
+    assert roster.weekday_available?("1", "Friday")
+    refute roster.weekday_available?("1", "Sunday")
+  end
+
   def test_generation_preserves_elapsed_and_all_day_slots
     later_day = "2026-12-06"
     state = { "sessions" => { later_day => { "user" => "1", "post" => 9 } } }
@@ -101,7 +248,7 @@ class RotationTest < Minitest::Test
 
     assert_equal "1", roster.sessions.fetch(morning)["seats"].first["user"]
     assert_nil roster.sessions.fetch(afternoon)["seats"].first["user"]
-    assert_equal({ rostered: 1, upcoming: 0 }, roster.workload.fetch("1"))
+    assert_equal({ rostered: 1, upcoming: 0, first_day: @sat, rate: 50.0 }, roster.workload.fetch("1"))
   end
 
   def test_closures_preserve_started_bookings
@@ -228,9 +375,9 @@ class RotationTest < Minitest::Test
     roster = LibraryRoster.new(state, @users, @sat)
     roster.change("pause", "3", false, first: @sat, last: @sat)
     assert_equal @users.keys.sort, roster.workload.keys.sort
-    assert_equal({ rostered: 3, upcoming: 1 }, roster.workload.fetch("1"))
-    assert_equal({ rostered: 1, upcoming: 1 }, roster.workload.fetch("2"))
-    assert_equal({ rostered: 0, upcoming: 0 }, roster.workload.fetch("3"))
+    assert_equal({ rostered: 3, upcoming: 1, first_day: "2026-11-01", rate: 100.0 }, roster.workload.fetch("1"))
+    assert_equal({ rostered: 1, upcoming: 1, first_day: @sat, rate: 100.0 }, roster.workload.fetch("2"))
+    assert_equal({ rostered: 0, upcoming: 0, first_day: nil, rate: 0.0 }, roster.workload.fetch("3"))
   end
 
   def test_absence_is_inclusive_and_does_not_refill_released_seats

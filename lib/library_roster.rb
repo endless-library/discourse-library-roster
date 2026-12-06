@@ -11,6 +11,7 @@ class LibraryRoster
   def initialize(state, members, today, shift_started: nil)
     @state = state
     @days = state.fetch("roster_days", %w[Saturday Sunday])
+    @weekday_defaults = state.fetch("weekday_defaults", @days)
     @sessions = state["sessions"] ||= {}
     @preferences = state["preferences"] ||= {}
     @notes = state["weekend_notes"] ||= {}
@@ -41,11 +42,28 @@ class LibraryRoster
     raise Discourse::InvalidAccess unless admin
     chosen = Array(values)
     raise Discourse::InvalidParameters if chosen.empty? || (chosen - Date::DAYNAMES).any?
+    @state["weekday_defaults"] ||= @weekday_defaults
     @days = @state["roster_days"] = chosen.uniq
+  end
+
+  def published_through
+    sessions.filter_map do |key, shift|
+      next if shift["closed"] || shift["advance_signup"] || shift["volunteered"] || !upcoming_shift?(key)
+      key.split("/").first
+    end.max
   end
 
   def preference(id)
     preferences.fetch(id, { "away" => [], "out" => false })
+  end
+
+  def weekday_available?(id, weekday)
+    return true if guests.key?(id)
+    preference(id).fetch("weekday_availability", {}).fetch(weekday) { @weekday_defaults.include?(weekday) }
+  end
+
+  def available_on_date?(id, day)
+    !paused?(id, day) && weekday_available?(id, Date.iso8601(day).strftime("%A"))
   end
 
   def paused?(id, day)
@@ -61,17 +79,37 @@ class LibraryRoster
     away.include?(day) || (period ? away.include?(key) : PERIODS.any? { |p| away.include?("#{day}/#{p}") })
   end
 
+  def unavailable_for_upcoming_shifts
+    sessions.filter_map do |key, shift|
+      next if shift["closed"] || !upcoming_shift?(key)
+      assigned = shift["seats"].filter_map { |seat| seat["user"] }
+      names = members.filter_map { |id, name| name unless assigned.include?(id) || eligible?(id, key) }
+      next if names.empty?
+      day, period = key.split("/")
+      [day, period, names.sort_by(&:downcase)]
+    end.sort_by { |day, period, _| [day, PERIODS.index(period) || -1] }
+  end
+
   def workload
-    counts = @members.keys.to_h { |id| [id, { rostered: 0, upcoming: 0 }] }
+    counts = @members.keys.to_h { |id| [id, { rostered: 0, upcoming: 0, first_day: nil, rate: 0.0 }] }
+    shift_days = []
     sessions.each do |key, shift|
       next if shift["closed"]
+      day = key.split("/").first
+      shift_days << day
       upcoming = upcoming_shift?(key)
       shift["seats"].each do |seat|
         row = counts[seat["user"]]
         next unless row
         row[:rostered] += 1
         row[:upcoming] += 1 if upcoming
+        row[:first_day] = day if row[:first_day].nil? || day < row[:first_day]
       end
+    end
+    counts.each_value do |row|
+      next unless row[:first_day]
+      since_joined = shift_days.count { |day| day >= row[:first_day] }
+      row[:rate] = (row[:rostered] * 100.0 / since_joined).round(1) if since_joined.positive?
     end
     counts
   end
@@ -89,8 +127,23 @@ class LibraryRoster
     day > @today || (day == @today && !@shift_started&.call(key))
   end
 
-  def eligible?(id, key)
+  def calendar_periods(actor, day)
+    return [] unless members.key?(actor) && !sessions.key?(day)
+    open_day = days.include?(Date.iso8601(day).strftime("%A"))
+    PERIODS.select do |period|
+      key = "#{day}/#{period}"
+      shift = sessions[key]
+      upcoming_shift?(key) && (shift || open_day) && !shift&.dig("closed") &&
+        !Array(shift&.dig("seats")).any? { |entry| entry["user"] == actor }
+    end
+  end
+
+  def available_to_volunteer?(id, key)
     @members.key?(id) && !paused?(id, key.split("/").first) && !blocked?(id, key)
+  end
+
+  def eligible?(id, key)
+    @members.key?(id) && available_on_date?(id, key.split("/").first) && !blocked?(id, key)
   end
 
   def swap_possible?(from, offered, to, wanted)
@@ -108,9 +161,10 @@ class LibraryRoster
   def reminder_recipients(key)
     shift = sessions.fetch(key)
     return [] if shift["closed"]
+    day = key.split("/").first
     shift["seats"].filter_map do |seat|
       id = seat["user"]
-      id if eligible?(id, key) && preference(id)["shift_reminders"] == true
+      id if @members.key?(id) && !paused?(id, day) && !blocked?(id, key) && preference(id)["shift_reminders"] == true
     end.uniq - Array(shift["reminded"])
   end
 
@@ -153,6 +207,12 @@ class LibraryRoster
       unless offers.values.any? { |existing| existing.values_at("from", "offered") == [actor, offered] }
         offers[SecureRandom.uuid] = offer
       end
+    when "propose_swap"
+      offered = params[:offered].to_s
+      to, wanted = params[:target].present? ? params[:target].to_s.split("|", 2) : [params[:to].to_s, params[:wanted].to_s]
+      raise Discourse::InvalidParameters, "That swap is no longer available." unless swap_possible?(actor, offered, to, wanted)
+      proposal = { "from" => actor, "offered" => offered, "to" => to, "wanted" => wanted }
+      swaps[SecureRandom.uuid] = proposal unless swaps.value?(proposal)
     when "withdraw_offer", "claim_offer"
       offer = offers.fetch(params[:id]) { raise Discourse::InvalidParameters }
       from, offered = offer.values_at("from", "offered")
@@ -201,6 +261,9 @@ class LibraryRoster
         raise Discourse::InvalidParameters unless days.include?(Date.iso8601(day).strftime("%A")) || shift_keys_on(day).any? { |key| sessions.key?(key) }
       end
       selected = period.empty? ? PERIODS : [period]
+      if params[:calendar_toggle] == "1" && (selected - calendar_periods(actor, day)).any?
+        raise Discourse::InvalidParameters, "This shift has changed. Refresh the calendar."
+      end
       existing = PERIODS.select { |p| blocked?(actor, "#{day}/#{p}") }
       result = action == "block" ? existing | selected : existing - selected
       pref["away"] -= [day] + PERIODS.map { |p| "#{day}/#{p}" }
@@ -212,11 +275,13 @@ class LibraryRoster
     when "cover"
       key = params[:shift].to_s
       shift = sessions.fetch(key) { raise Discourse::InvalidParameters }
-      raise Discourse::InvalidAccess unless eligible?(actor, key)
+      raise Discourse::InvalidAccess unless available_to_volunteer?(actor, key)
       raise Discourse::InvalidParameters unless upcoming_shift?(key) && !shift["closed"]
+      raise Discourse::InvalidParameters, "The roster was published. Confirm the published shift to volunteer." if params[:advance] == "1" && !shift["advance_signup"]
       return if shift["seats"].any? { |seat| seat["user"] == actor }
       seat = shift["seats"].find { |entry| !entry["user"] }
       raise Discourse::InvalidParameters unless seat && compatible_pair?(shift["seats"].filter_map { |entry| entry["user"] } + [actor])
+      seat.delete("automatic")
       seat["user"] = actor
       advance_reviewed_through(actor, key.split("/").first)
     when "volunteer"
@@ -226,21 +291,35 @@ class LibraryRoster
       date = Date.iso8601(day)
       raise Discourse::InvalidParameters if !days.include?(date.strftime("%A"))
       key = "#{day}/#{period}"
-      raise Discourse::InvalidAccess unless eligible?(actor, key)
+      raise Discourse::InvalidAccess unless available_to_volunteer?(actor, key)
       raise Discourse::InvalidParameters unless upcoming_shift?(key) && !sessions.key?(day)
-      shift = sessions[key] ||= { "seats" => [{}, {}], "volunteered" => true }
+      shift = sessions[key] ||= { "seats" => [{}, {}], "advance_signup" => true }
       raise Discourse::InvalidParameters if shift["closed"]
+      raise Discourse::InvalidParameters, "This shift is published. Confirm it in the roster table." if params[:advance] == "1" && !shift["advance_signup"]
       return if shift["seats"].any? { |entry| entry["user"] == actor }
       seat = shift["seats"].find { |entry| !entry["user"] }
       raise Discourse::InvalidParameters unless seat && compatible_pair?(shift["seats"].filter_map { |entry| entry["user"] } + [actor])
       notes[week_start(date).iso8601] ||= ""
+      seat.delete("automatic")
       seat["user"] = actor
       advance_reviewed_through(actor, day)
+    when "withdraw_signup"
+      key = params[:shift].to_s
+      shift = sessions[key]
+      raise Discourse::InvalidParameters unless shift && shift["advance_signup"] && upcoming_shift?(key) && !shift["closed"]
+      seat = shift["seats"].find { |entry| entry["user"] == actor }
+      raise Discourse::InvalidAccess unless seat
+      seat["user"] = nil
     when "notification_preferences"
       raise Discourse::InvalidAccess unless @members.key?(actor)
       pref = preferences[actor] ||= preference(actor)
-      pref["shift_reminders"] = params[:shift_reminders] == "1"
-      pref["swap_alerts"] = params[:swap_alerts] == "1"
+      fields = %w[shift_reminders swap_alerts]
+      if (field = params[:field])
+        raise Discourse::InvalidParameters if !fields.include?(field) || !%w[0 1].include?(params[:value])
+        pref[field] = params[:value] == "1"
+      else
+        fields.each { |setting| pref[setting] = params[setting.to_sym] == "1" }
+      end
     when "partner_preference"
       raise Discourse::InvalidAccess unless @members.key?(actor)
       mode = params[:partner_mode]
@@ -254,11 +333,20 @@ class LibraryRoster
       else
         pref.merge!("partner_mode" => mode, "partner_id" => partner)
       end
+    when "weekday_availability"
+      raise Discourse::InvalidAccess unless @members.key?(actor) && !guests.key?(actor)
+      weekday, value = params.values_at(:weekday, :value)
+      raise Discourse::InvalidParameters if !Date::DAYNAMES.include?(weekday) || !%w[0 1].include?(value)
+      if value == "0" && days.none? { |d| d != weekday && weekday_available?(actor, d) }
+        raise Discourse::InvalidParameters, "Keep at least one day selected. Use Time away to step out of the rotation."
+      end
+      pref = preferences[actor] ||= preference(actor)
+      (pref["weekday_availability"] ||= {})[weekday] = value == "1"
     when "preference"
       raise Discourse::InvalidAccess unless @members.key?(actor)
       field = params[:field]
       choices = {
-        "preferred_day" => days,
+        "preferred_day" => days.select { |roster_day| weekday_available?(actor, roster_day) },
         "preferred_period" => %w[Morning Afternoon],
         "max_shifts_per_week" => %w[1 2 3],
         "consecutive_weekends" => %w[allow],
@@ -287,7 +375,13 @@ class LibraryRoster
           next unless upcoming_shift?(shift_key)
           existing = sessions[shift_key]
           if existing
-            next unless existing["volunteered"] && !existing["closed"] && existing["seats"].any? { |s| s["user"].nil? }
+            next if existing["closed"]
+            unless existing["advance_signup"] || existing["volunteered"]
+              next unless params[:regenerate] == "1"
+              existing["seats"].each { |entry| entry["user"] = nil if entry.delete("automatic") }
+            end
+            existing.delete("advance_signup")
+            existing.delete("volunteered")
             new_keys << shift_key
           else
             notes[week_start(date).iso8601] ||= ""
@@ -296,7 +390,9 @@ class LibraryRoster
           end
         end
       end
-      assign_new_shifts(new_keys)
+      assign_new_shifts(new_keys.select { |shift_key| sessions[shift_key]["seats"].any? { |entry| entry["user"].nil? } })
+      discard_invalid_swaps
+      return new_keys
     when "assign_seat"
       raise Discourse::InvalidAccess unless can_manage
       key = params[:shift].to_s
@@ -309,9 +405,36 @@ class LibraryRoster
         shift["seats"][idx]["user"] = nil
       else
         raise Discourse::InvalidParameters unless @members.key?(assignee)
+        weekday = Date.iso8601(key.split("/").first).strftime("%A")
+        if assignee != shift["seats"][idx]["user"] && !weekday_available?(assignee, weekday)
+          raise Discourse::InvalidParameters, "That librarian is unavailable on #{weekday}s."
+        end
         raise Discourse::InvalidParameters if shift["seats"].each_with_index.any? { |s, i| i != idx && s["user"] == assignee }
         shift["seats"][idx]["user"] = assignee
       end
+      shift["seats"][idx].delete("automatic")
+      discard_invalid_swaps
+    when "manual_schedule"
+      raise Discourse::InvalidAccess unless can_manage
+      day = valid_day(params[:day])
+      period = params[:period].to_s
+      raise Discourse::InvalidParameters if !PERIODS.include?(period)
+      key = "#{day}/#{period}"
+      raise Discourse::InvalidParameters unless upcoming_shift?(key) && !sessions.key?(day)
+      shift = sessions[key] ||= { "seats" => [{}, {}] }
+      raise Discourse::InvalidParameters, "Shift is closed." if shift["closed"]
+      notes[week_start(Date.iso8601(day)).iso8601] ||= ""
+      assignee = params[:user].to_s
+      unless assignee.empty?
+        raise Discourse::InvalidParameters unless @members.key?(assignee)
+        if shift["seats"].none? { |entry| entry["user"] == assignee }
+          seat = shift["seats"].find { |entry| entry["user"].nil? }
+          raise Discourse::InvalidParameters, "This shift is fully staffed." unless seat
+          seat.delete("automatic")
+          seat["user"] = assignee
+        end
+      end
+      discard_invalid_swaps
     when "close_day", "reopen_day"
       raise Discourse::InvalidAccess unless can_manage
       day = valid_day(params[:day])
@@ -340,7 +463,7 @@ class LibraryRoster
       day = key.split("/").first
       next if day < @today || shift["closed"]
       users = shift["seats"].map { |seat| seat["user"] }
-      if (users.include?(guest) && (paused?(account, day) || blocked?(account, key))) ||
+      if (users.include?(guest) && !eligible?(account, key)) ||
            (users.include?(account) && blocked?(guest, key))
         key.tr("/", " ")
       end
@@ -389,8 +512,11 @@ class LibraryRoster
 
   def exchange!(from, offered, to, wanted)
     raise Discourse::InvalidParameters unless swap_possible?(from, offered, to, wanted)
-    sessions[offered]["seats"].find { |seat| seat["user"] == from }["user"] = to
-    sessions[wanted]["seats"].find { |seat| seat["user"] == to }["user"] = from
+    [[offered, from, to], [wanted, to, from]].each do |key, owner, incoming|
+      seat = sessions[key]["seats"].find { |entry| entry["user"] == owner }
+      seat.delete("automatic")
+      seat["user"] = incoming
+    end
   end
 
   def discard_invalid_swaps
@@ -404,34 +530,50 @@ class LibraryRoster
     return if keys.empty?
     load = workload
     weekly = Hash.new(0)
+    daily = Hash.new(0)
     sessions.each do |key, shift|
       next if shift["closed"]
-      week = week_start(Date.iso8601(key.split("/").first))
-      shift["seats"].each { |seat| weekly[[seat["user"], week]] += 1 if seat["user"] }
+      day = Date.iso8601(key.split("/").first)
+      week = week_start(day)
+      shift["seats"].each do |seat|
+        id = seat["user"]
+        next unless id
+        daily[[id, day]] += 1
+        weekly[[id, week]] += 1
+      end
     end
 
     modes = @members.keys.map { |id| preference(id)["partner_mode"] }
-    paired = assign_pairs(keys, load, weekly.dup) if modes.any?
+    paired = assign_pairs(keys, load, weekly.dup, daily.dup) if modes.any?
     plan = if modes.include?("only")
       paired
     else
-      flow_plan = allocate_seats(keys, load, weekly)
-      paired ? [paired, flow_plan].min_by { |option| allocation_score(option, load, weekly) } : flow_plan
+      flow_plan = allocate_seats(keys, load, weekly, daily)
+      paired ? [paired, flow_plan].min_by { |option| allocation_score(option, load, weekly, daily) } : flow_plan
     end
-    plan = reduce_consecutive_weekends(plan, load, weekly)
+    plan = reduce_consecutive_weekends(plan, load, weekly, daily)
     plan.each do |key, team|
       open_seats = sessions[key]["seats"].select { |seat| seat["user"].nil? }
-      open_seats.zip(team) { |seat, id| seat["user"] = id if id }
+      open_seats.zip(team) do |seat, id|
+        next unless id
+        seat["user"] = id
+        seat["automatic"] = true
+      end
     end
   end
 
-  def allocate_seats(keys, load, weekly)
+  def allocate_seats(keys, load, weekly, daily)
     flow = LibraryRosterAllocator.new
     sink = flow.node
     # Each weight makes its objective dominate all lower-priority costs.
     seats = keys.size * 2
     week_weight = 4 * seats + 1
     load_weight = 2 * week_weight * (seats * (weekly.values.max.to_i + 14) + 1)
+    # A repeat must cost more than any change in total workload or preferences.
+    repeat_weekend = load_weight * seats * (load.values.map { |row| row[:rostered] }.max.to_i + seats + 2)
+    repeat_day = repeat_weekend * (seats + 1)
+    weekends = {}
+    dates = {}
     people = @members.keys.sort_by(&:to_i).to_h do |id|
       person = flow.node
       base = load.fetch(id)
@@ -464,8 +606,24 @@ class LibraryRoster
           end
           n
         end
+        destination = person_week
+        if day.saturday? || day.sunday?
+          destination = weekends[group] ||= begin
+            n = flow.node
+            already_booked = daily[[id, week]] + daily[[id, week + 1]]
+            flow.connect(n, person_week, 1, 0) if already_booked.zero?
+            flow.connect(n, person_week, seats, repeat_weekend)
+            n
+          end
+        end
+        person_day = dates[[id, day]] ||= begin
+          n = flow.node
+          flow.connect(n, destination, 1, 0) if daily[[id, day]].zero?
+          flow.connect(n, destination, seats, repeat_day)
+          n
+        end
         penalty = preference_cost(id, weekday, period)
-        [id, flow.connect(shift, person_week, 1, penalty)]
+        [id, flow.connect(shift, person_day, 1, penalty)]
       end
       needed.times { break unless flow.fill(shift, sink) }
     end
@@ -481,7 +639,7 @@ class LibraryRoster
     end
   end
 
-  def assign_pairs(keys, load, weekly)
+  def assign_pairs(keys, load, weekly, daily)
     totals = load.transform_values { |row| row[:rostered] }
     ids = @members.keys.sort_by(&:to_i)
     candidates = keys.to_h { |key| [key, ids.select { |id| eligible?(id, key) }] }
@@ -489,26 +647,33 @@ class LibraryRoster
       date, period = key.split("/")
       day = Date.iso8601(date)
       week = week_start(day)
-      available = candidates[key]
+      booked = sessions[key]["seats"].filter_map { |seat| seat["user"] }
+      vacancies = sessions[key]["seats"].size - booked.size
+      available = candidates[key] - booked
       costs = available.to_h { |id| [id, preference_cost(id, day.strftime("%A"), period)] }
-      pair = available.combination(2).lazy.select { |team| compatible_pair?(team) }
+      pair = available.combination(2).lazy.select { |team| compatible_pair?(booked + team) } if vacancies >= 2
       score = lambda do |team|
         matches = team.count { |id| preference(id)["partner_mode"] == "prefer" && team.include?(preference(id)["partner_id"]) }
         over_limit = team.count { |id| (limit = max_shifts_per_week(id)) && weekly[[id, week]] >= limit }
         consecutive = team.count { |id| avoid_consecutive_weekends?(id) && weekly[[id, week]] == 0 && (weekly[[id, week - 7]] > 0 || weekly[[id, week + 7]] > 0) }
-        [team.sum { |id| totals[id] }, over_limit, team.sum { |id| weekly[[id, week]] }, consecutive, -matches, team.sum { |id| costs[id] }]
+        day_repeats = team.count { |id| daily[[id, day]].positive? }
+        weekend_repeats = team.count { |id| (day.saturday? || day.sunday?) && (daily[[id, week]] + daily[[id, week + 1]]).positive? }
+        [day_repeats, weekend_repeats, team.sum { |id| totals[id] }, over_limit, team.sum { |id| weekly[[id, week]] }, consecutive, -matches, team.sum { |id| costs[id] }]
       end
-      chosen = pair.min_by(&score) || available.combination(1).select { |team| compatible_pair?(team) }.min_by(&score) || []
+      chosen = pair&.min_by(&score) || available.combination(1).select { |team| compatible_pair?(booked + team) }.min_by(&score) || []
       chosen.each do |id|
         totals[id] += 1
+        daily[[id, day]] += 1
         weekly[[id, week]] += 1
       end
       [key, chosen]
     end
   end
 
-  def allocation_score(plan, load, weekly)
+  def allocation_score(plan, load, weekly, daily)
     totals = load.transform_values { |row| row[:rostered] }
+    days = daily.dup
+    day_repeats = weekend_repeats = 0
     weeks = weekly.dup
     matches = 0
     cost = 0
@@ -520,6 +685,9 @@ class LibraryRoster
       week = week_start(day)
       team.each do |id|
         totals[id] += 1
+        day_repeats += 1 if days[[id, day]].positive?
+        weekend_repeats += 1 if (day.saturday? || day.sunday?) && (days[[id, week]] + days[[id, week + 1]]).positive?
+        days[[id, day]] += 1
         k = weeks[[id, week]]
         limit = max_shifts_per_week(id)
         over_limit += 1 if limit && k >= limit
@@ -530,18 +698,19 @@ class LibraryRoster
       end
     end
     consecutive = weeks.count { |(id, week), count| avoid_consecutive_weekends?(id) && count > 0 && weeks[[id, week + 7]] > 0 }
-    [totals.values.sum { |n| n * n }, weekly_cost, consecutive, -matches, cost]
+    [day_repeats, weekend_repeats, totals.values.sum { |n| n * n }, weekly_cost, consecutive, -matches, cost]
   end
 
   def avoid_consecutive_weekends?(id)
     preference(id)["consecutive_weekends"] != "allow"
   end
 
-  def reduce_consecutive_weekends(plan, load, weekly)
+  def reduce_consecutive_weekends(plan, load, weekly, daily)
     keys = plan.keys
     return plan if keys.size < 2
+    booked = keys.to_h { |key| [key, sessions[key]["seats"].filter_map { |seat| seat["user"] }] }
     best = plan.transform_values(&:dup)
-    best_score = allocation_score(best, load, weekly)
+    best_score = allocation_score(best, load, weekly, daily)
     loop do
       improved = false
       keys.each_with_index do |k1, i|
@@ -550,13 +719,13 @@ class LibraryRoster
           t2 = best[k2]
           t1.each_with_index do |u, idx1|
             t2.each_with_index do |v, idx2|
-              next if u == v || t1.include?(v) || t2.include?(u)
+              next if u == v || t1.include?(v) || t2.include?(u) || booked[k1].include?(v) || booked[k2].include?(u)
               next unless eligible?(v, k1) && eligible?(u, k2)
               nt1 = t1.dup.tap { |t| t[idx1] = v }
               nt2 = t2.dup.tap { |t| t[idx2] = u }
-              next unless compatible_pair?(nt1) && compatible_pair?(nt2)
+              next unless compatible_pair?(booked[k1] + nt1) && compatible_pair?(booked[k2] + nt2)
               best[k1], best[k2] = nt1, nt2
-              candidate_score = allocation_score(best, load, weekly)
+              candidate_score = allocation_score(best, load, weekly, daily)
               if (candidate_score <=> best_score) < 0
                 best_score = candidate_score
                 improved = true

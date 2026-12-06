@@ -43,6 +43,15 @@ class NotificationTest < Minitest::Test
     assert_empty recipients
   end
 
+  def test_changing_one_notification_preserves_the_other
+    opt("c", reminders: true)
+    @roster.change("notification_preferences", "c", false, field: "swap_alerts", value: "1")
+    assert_equal [true, true], @roster.preference("c").values_at("shift_reminders", "swap_alerts")
+
+    @roster.change("notification_preferences", "c", false, field: "shift_reminders", value: "0")
+    assert_equal [false, true], @roster.preference("c").values_at("shift_reminders", "swap_alerts")
+  end
+
   def test_rechecks_availability_for_both_ends_of_the_trade
     opt("c", swaps: true)
     @roster.change("block", "c", false, day: @day, period: "Afternoon")

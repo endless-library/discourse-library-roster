@@ -26,7 +26,7 @@ class ImportTest < Minitest::Test
     assert_equal 1, legacy.skipped
     legacy.apply!
     refute @roster.sessions.fetch("2026-11-07/Morning")["seats"].first.key?("done")
-    assert_equal({ rostered: 1, upcoming: 0 }, @roster.workload.fetch("1"))
+    assert_equal({ rostered: 1, upcoming: 0, first_day: "2026-11-07", rate: 100.0 }, @roster.workload.fetch("1"))
   end
 
   def test_conflict_is_atomic_and_names_must_resolve

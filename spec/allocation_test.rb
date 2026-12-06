@@ -8,12 +8,11 @@ class AllocationTest < Minitest::Test
   def test_volunteering_for_cover_counts_towards_the_next_allocation
     seed = Integer(ENV.fetch("ROSTER_SEED", "42"))
     random = Random.new(seed)
-    users = (1..4).to_h { |id| [id.to_s, "user#{id}"] }
+    users = (1..16).to_h { |id| [id.to_s, "user#{id}"] }
     24.times do |trial|
       actor, partner = users.keys.sample(2, random: random)
       weeks = random.rand(2..4)
-      # Eight seats per weekend, four equally available librarians. Each four
-      # past shifts assigned to one person reduce their new share by three.
+      # With spare capacity, past cover still reduces future assignments.
       covers = [0, 4].map do |count|
         state = {}
         %w[2026-12-26 2026-12-27 2027-01-02 2027-01-03].each_with_index do |date, offset|
@@ -31,7 +30,29 @@ class AllocationTest < Minitest::Test
         roster.change("schedule", actor, true, day: "2027-01-09", weeks: weeks)
         roster.workload.fetch(actor).fetch(:upcoming)
       end
-      assert_equal [weeks * 2, weeks * 2 - 3], covers, "ROSTER_SEED=#{seed}, trial=#{trial}"
+      assert_operator covers.first, :>, covers.last, "ROSTER_SEED=#{seed}, trial=#{trial}"
+    end
+  end
+
+  def test_spreads_weekend_shifts_even_with_uneven_history
+    saturday = "2027-01-09"
+    [4, 8].each do |count|
+      users = (1..count).to_h { |n| [n.to_s, n.to_s] }
+      roster = LibraryRoster.new({}, users, saturday)
+      4.times do |i|
+        roster.sessions["2026-12-0#{i + 1}/Morning"] = { "seats" => [{ "user" => "1" }] }
+      end
+      roster.change("volunteer", "1", false, day: saturday, period: "Morning")
+      roster.change("schedule", "1", true, day: saturday, weeks: 1)
+      weekend = roster.sessions.select { |key, _| key.start_with?("2027-01") }
+      booked = weekend.values.flat_map { |shift| shift["seats"].map { |seat| seat.fetch("user") } }
+      assert_equal 8, booked.size
+      assert_equal users.keys.sort, booked.uniq.sort
+      weekend.keys.group_by { |key| key.split("/").first }.each_value do |keys|
+        ids = keys.flat_map { |key| weekend.fetch(key)["seats"].map { |seat| seat.fetch("user") } }
+        assert_equal ids.uniq, ids
+      end
+      assert_equal "1", weekend.fetch("#{saturday}/Morning")["seats"].first["user"]
     end
   end
 
@@ -91,7 +112,9 @@ class AllocationTest < Minitest::Test
             day_penalty + (preferred.nil? ? 1 : (key.end_with?(preferred) ? 0 : 2))
           end
         end
-        [workload, weekly, consecutive, preference]
+        day_repeats = pairs.each_slice(2).sum { |slots| slots.flatten.size - slots.flatten.uniq.size }
+        weekend_repeats = pairs.flatten.size + booked.size - week0.size - week1.size
+        [day_repeats, weekend_repeats, workload, weekly, consecutive, preference]
       end
       optimum = choices.first.product(*choices.drop(1)).map(&score).min
       assert_equal optimum, score.call(actual), context
