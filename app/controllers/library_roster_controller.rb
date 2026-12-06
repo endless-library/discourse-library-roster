@@ -12,6 +12,10 @@ class LibraryRosterController < ApplicationController
   before_action :authorize_roster
 
   def index
+    if request.format.html? && params[:fragment] != "1"
+      return render "default/empty"
+    end
+
     render_roster
   end
 
@@ -48,7 +52,7 @@ class LibraryRosterController < ApplicationController
         @preview = LibraryRosterImport.new(@csv, current, current.members, today)
         @preview.apply! if @preview.errors.empty?
       end
-      return redirect_to("#{Discourse.base_path}/library-roster?view=manage&tool=workload#workload", status: :see_other, notice: nil) if @preview.errors.empty? && (flash[:roster_status] = "#{@preview.added} new assignments · #{@preview.skipped} unchanged rows")
+      return roster_redirect("#{Discourse.base_path}/library-roster?view=manage&tool=workload#workload") if @preview.errors.empty? && (flash[:roster_status] = "#{@preview.added} new assignments · #{@preview.skipped} unchanged rows")
     end
     render_roster(view: "manage", tool: "import")
   end
@@ -80,10 +84,10 @@ class LibraryRosterController < ApplicationController
     path = "#{Discourse.base_path}/library-roster"
     path += "?#{query.to_query}" if query.any?
     flash[:roster_status] = status_message_for(params[:operation])
-    redirect_to path, status: :see_other
+    roster_redirect(path)
   rescue LibraryRoster::GuestLinkConflict => error
     flash[:guest_link_error] = error.message
-    redirect_to "#{Discourse.base_path}/library-roster?panel=guests#guest-volunteers", status: :see_other
+    roster_redirect("#{Discourse.base_path}/library-roster?panel=guests#guest-volunteers")
   end
 
   private
@@ -144,7 +148,39 @@ class LibraryRosterController < ApplicationController
         @workload_rows.sort_by! { |id, row| [row.fetch(@sort.to_sym) * (@ascending ? 1 : -1), @members.fetch(id).downcase, id.to_i] }
       end
     end
-    render template: "library_roster/index", layout: "no_ember"
+    if request.format.json?
+      @ember_fragment = true
+      html = render_to_string(template: "library_roster/index", layout: false)
+      url =
+        if request.get?
+          request.fullpath.sub(/\.json(?=\?|\z)/, "")
+        else
+          query = {
+            view: @view,
+            tool: (@tool if @view == "manage"),
+            month: (@month.strftime("%Y-%m") if params[:month].present?),
+          }.compact
+          base = "#{Discourse.base_path}/library-roster"
+          query.any? ? "#{base}?#{query.to_query}" : base
+        end
+      fragment = flash[:roster_fragment].presence
+      url = "#{url}##{fragment}" if fragment
+      render json: { html: html, url: url }
+    else
+      render template: "library_roster/index", layout: "no_ember"
+    end
+  end
+
+  def roster_redirect(path)
+    if request.format.json?
+      uri = URI.parse(path)
+      flash[:roster_fragment] = uri.fragment if uri.fragment.present?
+      json_path = "#{uri.path}.json"
+      json_path += "?#{uri.query}" if uri.query.present?
+      redirect_to json_path, status: :see_other
+    else
+      redirect_to path, status: :see_other
+    end
   end
 
   def schedule
@@ -162,7 +198,7 @@ class LibraryRosterController < ApplicationController
       end
       if published
         flash[:roster_status] = "Shifts added to the roster."
-        return redirect_to("#{Discourse.base_path}/library-roster?panel=scheduled#roster-table", status: :see_other)
+        return roster_redirect("#{Discourse.base_path}/library-roster?panel=scheduled#roster-table")
       end
       @preview_changed = true
     end

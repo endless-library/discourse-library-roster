@@ -22,4 +22,4 @@
 <% end %>
 <% if flash[:roster_status].present? %><p class="el-roster__status" role="status"><%= flash[:roster_status] %></p><% end %>
 </main>
-<%= render "library_roster/interactions" %>
+<%= render "library_roster/interactions" unless @ember_fragment %>

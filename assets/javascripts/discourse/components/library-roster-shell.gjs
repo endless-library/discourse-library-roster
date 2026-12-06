@@ -1,0 +1,305 @@
+import Component from "@glimmer/component";
+import { tracked } from "@glimmer/tracking";
+import { service } from "@ember/service";
+import { modifier } from "ember-modifier";
+import { ajax } from "discourse/lib/ajax";
+import { popupAjaxError } from "discourse/lib/ajax-error";
+import getURL from "discourse/lib/get-url";
+import DiscourseURL from "discourse/lib/url";
+
+const QUERY_PARAM_KEYS = ["view", "tool", "panel", "month", "sort", "direction"];
+
+export default class LibraryRosterShell extends Component {
+  @service router;
+  @tracked overrideHtml = null;
+  @tracked loading = false;
+
+  lastModel = null;
+  pendingMonthPosition = null;
+  pendingHash = null;
+
+  get html() {
+    if (this.args.model !== this.lastModel) {
+      return this.args.model?.html || "";
+    }
+    return this.overrideHtml ?? this.args.model?.html ?? "";
+  }
+
+  toJsonPath(rawUrl) {
+    const parsed = new URL(rawUrl, window.location.origin);
+    const path = parsed.pathname.endsWith(".json")
+      ? parsed.pathname
+      : `${parsed.pathname}.json`;
+    return `${path}${parsed.search}`;
+  }
+
+  queryParamsFromUrl(url) {
+    const queryParams = {};
+    for (const key of QUERY_PARAM_KEYS) {
+      queryParams[key] = url.searchParams.get(key) || null;
+    }
+    return queryParams;
+  }
+
+  navigateToRoster(url, { replace = false } = {}) {
+    this.pendingHash = url.hash || null;
+    const queryParams = this.queryParamsFromUrl(url);
+    const method = replace ? "replaceWith" : "transitionTo";
+    this.router[method]("libraryRoster", { queryParams });
+  }
+
+  applyPostResponse(data) {
+    if (data?.url) {
+      const parsed = new URL(data.url, window.location.origin);
+      this.pendingHash = parsed.hash || null;
+      window.history.replaceState(window.history.state, "", data.url);
+    }
+    this.lastModel = this.args.model;
+    this.overrideHtml = data?.html || "";
+  }
+
+  restoreMonthScroll(container) {
+    const pos = this.pendingMonthPosition;
+    if (!pos) {
+      return false;
+    }
+    this.pendingMonthPosition = null;
+    const month = container.querySelector(".el-roster__month");
+    if (month) {
+      month.style.minHeight = `${Math.max(
+        0,
+        pos.top +
+          window.innerHeight -
+          month.getBoundingClientRect().top -
+          window.scrollY
+      )}px`;
+      if (pos.keyboard) {
+        const control = [...month.querySelectorAll("[data-month-move]")].find(
+          (link) => link.dataset.monthMove === pos.control
+        );
+        (control || month.querySelector("[data-month-move]"))?.focus({
+          preventScroll: true,
+        });
+      }
+    }
+    window.scrollTo({ top: pos.top, behavior: "instant" });
+    return true;
+  }
+
+  scrollToPendingHash() {
+    const hash = this.pendingHash;
+    if (!hash) {
+      return;
+    }
+    this.pendingHash = null;
+    const id = hash.startsWith("#") ? hash.slice(1) : hash;
+    if (id) {
+      document.getElementById(id)?.scrollIntoView();
+    }
+  }
+
+  renderRoster = modifier((element, [html]) => {
+    element.innerHTML = html || "";
+    if (!this.restoreMonthScroll(element)) {
+      this.scrollToPendingHash();
+    }
+  });
+
+  bindInteractions = modifier((element) => {
+    const rosterPath = getURL("/library-roster");
+    const exportPath = getURL("/library-roster/export.csv");
+
+    if (
+      !window.location.search &&
+      (window.location.hash.startsWith("#swap-") ||
+        window.location.hash === "#my-next-shift" ||
+        window.location.hash === "#workload")
+    ) {
+      const target = new URL(window.location.href);
+      target.searchParams.set(
+        "view",
+        window.location.hash === "#my-next-shift"
+          ? "shifts"
+          : window.location.hash === "#workload"
+            ? "manage"
+            : "swaps"
+      );
+      if (window.location.hash === "#workload") {
+        target.searchParams.set("tool", "workload");
+      }
+      this.navigateToRoster(target, { replace: true });
+    }
+
+    const onClick = (event) => {
+      const link = event.target.closest("a[href]");
+      if (
+        !link ||
+        event.button !== 0 ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.shiftKey ||
+        event.altKey ||
+        (link.target && link.target !== "_self") ||
+        link.hasAttribute("download")
+      ) {
+        return;
+      }
+
+      const url = new URL(link.href, window.location.origin);
+      if (url.origin !== window.location.origin || url.pathname === exportPath) {
+        return;
+      }
+
+      if (url.pathname === rosterPath) {
+        if (url.search === window.location.search && url.hash) {
+          return;
+        }
+        event.preventDefault();
+        if (link.matches("a[data-month-move]")) {
+          this.pendingMonthPosition = {
+            top: window.scrollY,
+            control: link.dataset.monthMove,
+            keyboard: event.detail === 0,
+          };
+        }
+        this.navigateToRoster(url);
+        return;
+      }
+
+      event.preventDefault();
+      DiscourseURL.routeTo(`${url.pathname}${url.search}${url.hash}`);
+    };
+
+    const onSubmit = async (event) => {
+      const form = event.target.closest("form");
+      if (!form) {
+        return;
+      }
+
+      const action = form.getAttribute("action") || rosterPath;
+      const method = (form.getAttribute("method") || "get").toUpperCase();
+      const actionUrl = new URL(action, window.location.origin);
+      if (actionUrl.pathname === exportPath) {
+        return;
+      }
+
+      event.preventDefault();
+      if (this.loading) {
+        return;
+      }
+
+      const formData = new FormData(form);
+      if (event.submitter?.name) {
+        formData.append(event.submitter.name, event.submitter.value || "");
+      }
+
+      if (method === "GET") {
+        const params = new URLSearchParams();
+        for (const [key, value] of formData.entries()) {
+          if (typeof value === "string") {
+            params.append(key, value);
+          }
+        }
+        actionUrl.search = params.toString();
+        this.navigateToRoster(actionUrl);
+        return;
+      }
+
+      this.loading = true;
+      try {
+        const data = await ajax(this.toJsonPath(actionUrl.href), {
+          type: method,
+          data: formData,
+          processData: false,
+          contentType: false,
+        });
+        this.applyPostResponse(data);
+      } catch (error) {
+        popupAjaxError(error);
+      } finally {
+        this.loading = false;
+      }
+    };
+
+    const onChange = (event) => {
+      if (
+        event.target.matches(
+          "[data-notification] input[type=checkbox], [data-auto-submit]"
+        )
+      ) {
+        event.target.form?.requestSubmit();
+      }
+      if (event.target.matches("[data-partner-form] input[name=partner_mode]")) {
+        const form = event.target.form;
+        const active = event.target.value !== "none";
+        form.querySelectorAll("[data-partner-field]").forEach((el) => {
+          el.hidden = !active;
+        });
+        const select = form.elements.partner_id;
+        if (select) {
+          select.disabled = !active;
+          select.required = active;
+        }
+        if (!active) {
+          form.requestSubmit();
+        }
+      }
+      if (event.target.matches("[data-pause-form] input[name=first]")) {
+        const last = event.target.form.elements.last;
+        if (last) {
+          last.min = event.target.value || event.target.min;
+        }
+      }
+      const generateForm = event.target.closest(".el-roster__generate");
+      if (generateForm) {
+        element.querySelector(".el-roster__proposal")?.remove();
+      }
+    };
+
+    const onToggle = (event) => {
+      const details = event.target;
+      if (!details.matches("details.el-roster__volunteer") || !details.open) {
+        return;
+      }
+      element
+        .querySelectorAll(".el-roster__volunteer[open]")
+        .forEach((other) => {
+          if (details !== other) {
+            other.open = false;
+          }
+        });
+      details.querySelector("button")?.focus({ preventScroll: true });
+    };
+
+    const onKeydown = (event) => {
+      const details = event.target.closest(".el-roster__volunteer[open]");
+      if (details && event.key === "Escape") {
+        details.open = false;
+        details.querySelector("summary")?.focus({ preventScroll: true });
+      }
+    };
+
+    element.addEventListener("click", onClick);
+    element.addEventListener("submit", onSubmit);
+    element.addEventListener("change", onChange);
+    element.addEventListener("toggle", onToggle, true);
+    element.addEventListener("keydown", onKeydown);
+
+    return () => {
+      element.removeEventListener("click", onClick);
+      element.removeEventListener("submit", onSubmit);
+      element.removeEventListener("change", onChange);
+      element.removeEventListener("toggle", onToggle, true);
+      element.removeEventListener("keydown", onKeydown);
+    };
+  });
+
+  <template>
+    <div
+      class="el-roster-shell"
+      aria-busy={{this.loading}}
+      {{this.bindInteractions}}
+      {{this.renderRoster this.html}}
+    ></div>
+  </template>
+}
