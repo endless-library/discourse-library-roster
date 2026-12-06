@@ -1,10 +1,25 @@
 html:has(.el-roster) { scrollbar-gutter: stable; }
 
+.el-roster-shell .el-roster {
+  margin-top: 0;
+  padding-inline: 0;
+}
+
 .el-roster {
   max-width: 78rem;
   margin: 2rem auto;
   padding-inline: 1rem;
   color: var(--primary);
+
+  details > summary::before,
+  details[open] > summary::before {
+    content: none;
+    display: none;
+  }
+
+  details > summary::marker {
+    content: none;
+  }
 
   &__header, form {
     display: flex;
@@ -163,7 +178,7 @@ html:has(.el-roster) { scrollbar-gutter: stable; }
         margin-bottom: .4rem;
 
         form { margin: 0; }
-        button { width: 100%; line-height: 1.25; text-align: center; }
+        button { width: 100%; line-height: 1.25; text-align: center; white-space: nowrap; padding-inline: .35rem; }
         button span { display: block; font-size: .8em; color: var(--primary-medium); }
         button[aria-pressed="true"] { background: var(--primary); color: var(--secondary); border-color: var(--primary); }
     button[aria-pressed="true"]:hover { background: var(--primary-high); color: var(--secondary); border-color: var(--primary-high); }
