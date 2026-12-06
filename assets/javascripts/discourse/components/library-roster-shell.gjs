@@ -6,6 +6,10 @@ import { ajax } from "discourse/lib/ajax";
 import { popupAjaxError } from "discourse/lib/ajax-error";
 import getURL from "discourse/lib/get-url";
 import DiscourseURL from "discourse/lib/url";
+import {
+  clearRosterCache,
+  prefetchRoster,
+} from "../lib/library-roster-cache";
 
 const QUERY_PARAM_KEYS = ["view", "tool", "panel", "month", "sort", "direction"];
 
@@ -213,6 +217,7 @@ export default class LibraryRosterShell extends Component {
           processData: false,
           contentType: false,
         });
+        clearRosterCache();
         this.applyPostResponse(data);
       } catch (error) {
         popupAjaxError(error);
@@ -279,11 +284,26 @@ export default class LibraryRosterShell extends Component {
       }
     };
 
+    const onPrefetch = (event) => {
+      const link = event.target.closest(
+        "a[data-month-move], .el-roster__tabs a[href]"
+      );
+      if (!link) {
+        return;
+      }
+      const url = new URL(link.href, window.location.origin);
+      if (url.origin === window.location.origin && url.pathname === rosterPath) {
+        prefetchRoster(this.toJsonPath(link.href));
+      }
+    };
+
     element.addEventListener("click", onClick);
     element.addEventListener("submit", onSubmit);
     element.addEventListener("change", onChange);
     element.addEventListener("toggle", onToggle, true);
     element.addEventListener("keydown", onKeydown);
+    element.addEventListener("pointerover", onPrefetch);
+    element.addEventListener("focusin", onPrefetch);
 
     return () => {
       element.removeEventListener("click", onClick);
@@ -291,6 +311,8 @@ export default class LibraryRosterShell extends Component {
       element.removeEventListener("change", onChange);
       element.removeEventListener("toggle", onToggle, true);
       element.removeEventListener("keydown", onKeydown);
+      element.removeEventListener("pointerover", onPrefetch);
+      element.removeEventListener("focusin", onPrefetch);
     };
   });
 

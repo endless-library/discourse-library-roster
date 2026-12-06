@@ -1,5 +1,5 @@
-import { ajax } from "discourse/lib/ajax";
 import DiscourseRoute from "discourse/routes/discourse";
+import { fetchRoster } from "../lib/library-roster-cache";
 
 export default class LibraryRosterRoute extends DiscourseRoute {
   queryParams = {
@@ -23,6 +23,6 @@ export default class LibraryRosterRoute extends DiscourseRoute {
       }
     }
     const qs = query.toString();
-    return ajax(`/library-roster.json${qs ? `?${qs}` : ""}`);
+    return fetchRoster(`/library-roster.json${qs ? `?${qs}` : ""}`);
   }
 }

@@ -514,6 +514,10 @@ def render_page(ctx, current_actor)
           --danger-high: #923b34;
         }
         body { margin: 0; font: 15px/1.45 -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif; background: var(--secondary); color: var(--primary); }
+        /* Simulate Discourse's #main-outlet and default details/summary triangles so CSS regressions show up locally */
+        #main-outlet { max-width: 1110px; margin: 0 auto; padding: 1.5rem 1rem 3rem; }
+        details > summary::before { content: "▶"; display: inline-block; margin-right: .35em; font-size: .75em; }
+        details[open] > summary::before { content: "▼"; }
         .preview-bar { background: #151515; color: #fff; padding: 8px 16px; display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 13px; flex-wrap: wrap; }
         .preview-bar__controls { display: flex; align-items: center; gap: 10px; }
         .preview-bar select, .preview-bar button { background: #fff; color: #151515; border: 0; border-radius: 2px; padding: 3px 8px; font: inherit; cursor: pointer; }
@@ -521,7 +525,7 @@ def render_page(ctx, current_actor)
     </head>
     <body>
       <div class="preview-bar">
-        <strong>Local ERB Preview (live-reloads views &amp; CSS)</strong>
+        <strong>Local ERB Preview (Ember shell + Discourse base CSS)</strong>
         <div class="preview-bar__controls">
           <form action="/switch-user" method="post" style="margin:0;display:flex;gap:6px;align-items:center">
             <label>Acting as: <select name="actor" onchange="this.form.submit()">#{options}</select></label>
@@ -531,7 +535,7 @@ def render_page(ctx, current_actor)
           </form>
         </div>
       </div>
-      #{body}
+      <div id="main-outlet"><div class="el-roster-shell">#{body}</div></div>
     </body>
     </html>
   HTML

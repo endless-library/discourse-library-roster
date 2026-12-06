@@ -1,5 +1,15 @@
 html:has(.el-roster) { scrollbar-gutter: stable; }
 
+.el-roster-shell {
+  transition: opacity .15s ease;
+
+  &[aria-busy="true"] {
+    opacity: .65;
+    cursor: progress;
+    pointer-events: none;
+  }
+}
+
 .el-roster-shell .el-roster {
   margin-top: 0;
   padding-inline: 0;
@@ -11,13 +21,18 @@ html:has(.el-roster) { scrollbar-gutter: stable; }
   padding-inline: 1rem;
   color: var(--primary);
 
-  details > summary::before,
-  details[open] > summary::before {
-    content: none;
-    display: none;
+  details > summary {
+    list-style: none;
   }
 
+  details > summary::-webkit-details-marker,
   details > summary::marker {
+    display: none;
+    content: none;
+  }
+
+  details > summary::before,
+  details[open] > summary::before {
     content: none;
   }
 
@@ -163,6 +178,8 @@ html:has(.el-roster) { scrollbar-gutter: stable; }
 
       &-status {
         margin: 0 0 .5rem;
+        font-size: .875rem;
+        line-height: 1.35;
 
         strong { display: block; font-weight: 600; }
         small { display: block; margin-top: .15rem; color: var(--primary-medium); }
@@ -178,8 +195,8 @@ html:has(.el-roster) { scrollbar-gutter: stable; }
         margin-bottom: .4rem;
 
         form { margin: 0; }
-        button { width: 100%; line-height: 1.25; text-align: center; white-space: nowrap; padding-inline: .35rem; }
-        button span { display: block; font-size: .8em; color: var(--primary-medium); }
+        button { width: 100%; font-size: .75rem; padding: .375rem .25rem; line-height: 1.25; text-align: center; white-space: nowrap; }
+        button span { display: block; font-size: .6875rem; color: var(--primary-medium); }
         button[aria-pressed="true"] { background: var(--primary); color: var(--secondary); border-color: var(--primary); }
     button[aria-pressed="true"]:hover { background: var(--primary-high); color: var(--secondary); border-color: var(--primary-high); }
         button[aria-pressed="true"] span { color: inherit; opacity: .8; }
