@@ -1,0 +1,679 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+# Lightweight live-testing harness for discourse-library-roster.
+# Runs the real ERB views, SCSS stylesheet, and lib/ backend with zero external gems.
+# Usage: ruby bin/preview  (or PORT=4567 ruby bin/preview)
+
+require "socket"
+require "erb"
+require "date"
+require "json"
+require "digest"
+require "cgi"
+require "uri"
+require "securerandom"
+
+ROOT = File.expand_path("..", __dir__)
+$LOAD_PATH.unshift(File.join(ROOT, "lib"))
+
+module Discourse
+  class InvalidAccess < StandardError; end
+  class InvalidParameters < StandardError; end
+  class NotFound < StandardError; end
+  def self.base_path = ""
+end
+
+class Object
+  def blank?
+    respond_to?(:empty?) ? !!empty? : !self
+  end
+  def present? = !blank?
+  def presence = present? ? self : nil
+  def presence_in(other) = other.include?(self) ? self : nil
+end
+
+class String
+  def html_safe = self
+  def first(n = 1) = self[0, n]
+end
+
+class Array
+  def many? = size > 1
+end
+
+class Hash
+  def except(*keys) = reject { |k, _| keys.include?(k) }
+  def slice(*keys) = select { |k, _| keys.include?(k) }
+  def to_query
+    map { |k, v| "#{CGI.escape(k.to_s)}=#{CGI.escape(v.to_s)}" }.join("&")
+  end
+end
+
+class Date
+  def beginning_of_month = Date.new(year, month, 1)
+  def end_of_month = Date.new(year, month, -1)
+  def beginning_of_week(start_day = :monday)
+    offset = start_day == :monday ? (wday - 1) % 7 : wday
+    self - offset
+  end
+  def end_of_week(start_day = :monday)
+    beginning_of_week(start_day) + 6
+  end
+end
+
+require "library_roster"
+require "library_roster_import"
+
+TODAY = Date.today.iso8601
+MEMBERS = %w[
+  Elizabeth Bingley Jane Wickham Bennet Collins Fitzwilliam Charlotte Gardiner Lucas
+  Lydia Mary Kitty Georgiana Caroline Hurst Catherine Anne Denny Forster Phillips Maria Reynolds
+].each_with_index.to_h { |name, i| [(i + 1).to_s, name] }.freeze
+ADMINS = %w[1].freeze
+MANAGERS = %w[1 2].freeze
+
+def build_seed_state
+  state = {
+    "roster_days" => %w[Saturday Sunday],
+    "sessions" => {},
+    "preferences" => {},
+    "weekend_notes" => {},
+    "guests" => {},
+    "offers" => {},
+    "swaps" => {},
+  }
+  by_name = MEMBERS.each_with_object({}) { |(id, name), h| h[name.downcase] = id }
+  csv_path = ENV["ROSTER_CSV"]
+  if csv_path && File.exist?(csv_path)
+    File.readlines(csv_path, chomp: true).drop(1).each do |line|
+      day, period, username = line.split(",").map(&:strip)
+      next unless day && period && username
+      id = by_name[username.downcase]
+      next unless id
+      key = "#{day}/#{period}"
+      shift = state["sessions"][key] ||= { "seats" => [{}, {}] }
+      slot = shift["seats"].find { |s| s["user"].nil? }
+      slot["user"] = id if slot
+    end
+  end
+  # Mark holiday closures from demo
+  %w[2026-12-26 2026-12-27 2027-01-02 2027-01-03].each do |day|
+    LibraryRoster::PERIODS.each do |period|
+      state["sessions"]["#{day}/#{period}"] = { "closed" => true, "seats" => [{}, {}] }
+    end
+  end
+  state
+end
+
+state = build_seed_state
+
+CalendarStub = Struct.new(:relative_url)
+UserStub = Struct.new(:id, :admin) do
+  def admin? = admin
+end
+
+class ViewContext
+  attr_reader :params, :flash, :current_user
+
+  def initialize(actor:, params:, flash:, state:, preview: nil, csv: nil, proposed: nil, preview_token: nil, preview_changed: false, regenerate: false, generated_from: nil, generated_through: nil, unchecked_librarians: nil)
+    @actor = actor
+    @current_user = UserStub.new(actor.to_i, ADMINS.include?(actor))
+    @can_manage = MANAGERS.include?(actor)
+    @params = params
+    @flash = flash
+    @today = TODAY
+    @roster = LibraryRoster.new(state, MEMBERS.dup, @today)
+    @members = @roster.members
+    @names = @members
+    @calendar = CalendarStub.new("#calendar-topic")
+    @preview = preview
+    @csv = csv
+    @proposed = proposed
+    @preview_token = preview_token
+    @preview_changed = preview_changed
+    @regenerate = regenerate
+    @generated_from = generated_from
+    @generated_through = generated_through
+    @unchecked_librarians = unchecked_librarians || []
+
+    @my_shifts = @roster.sessions.select do |key, shift|
+      key.split("/").first >= @today && shift["seats"].any? { |seat| seat["user"] == @actor }
+    end.sort_by { |key, _| [key.split("/").first, key.end_with?("/Afternoon") ? 1 : 0] }
+
+    @views = { "calendar" => "Calendar" }
+    @views.merge!("availability" => "Availability", "shifts" => "My shifts", "swaps" => "Swaps") if @members.key?(@actor)
+    @views["manage"] = "Manage roster" if @can_manage
+
+    @tools = {
+      "generate" => "Generate shifts", "closures" => "Library closures", "workload" => "Workload",
+      "guests" => "Guest volunteers", "unavailable" => "Who’s unavailable", "reviews" => "Availability reviews",
+    }
+    @tools["days"] = "Library open days" if @current_user.admin?
+    @tools.merge!("import" => "Import history", "assignments" => "Edit assignments")
+
+    @tool = params[:tool].presence_in(@tools.keys) || "generate"
+    legacy_tool = { "guests" => "guests", "closures" => "closures", "scheduled" => "assignments" }[params[:panel]]
+    @tool = legacy_tool if legacy_tool && @can_manage
+    @tool = "workload" if params[:sort] && !params[:tool] && @can_manage
+    @view = (params[:view] || ("manage" if legacy_tool || params[:sort])).presence_in(@views.keys) || "calendar"
+
+    @current_month = Date.iso8601(@today).beginning_of_month
+    @month = valid_month(params[:month]) || @current_month
+
+    @swap_count = @roster.swaps.values.count { |swap| swap["to"] == @actor }
+    @swap_count += @roster.offers.values.count do |offer|
+      offer["from"] != @actor && @my_shifts.any? { |key, _| @roster.swap_possible?(offer["from"], offer["offered"], @actor, key) }
+    end
+
+    if @can_manage && @view == "manage" && @tool == "generate"
+      published = @roster.published_through
+      @next_start = published ? Date.iso8601(published) + 1 : Date.iso8601(@today)
+      @next_start += 1 until @roster.days.empty? || @roster.days.include?(@next_start.strftime("%A"))
+    end
+
+    if @can_manage && @view == "manage" && @tool == "workload"
+      @workload_columns = { "name" => "Librarian", "rostered" => "Total rostered", "upcoming" => "Upcoming", "rate" => "% since first shift" }
+      @sort = @workload_columns.key?(params[:sort]) ? params[:sort] : "rostered"
+      @ascending = params[:direction] == "asc" || (params[:direction].nil? && @sort == "name")
+      @workload_rows = @roster.workload.sort_by { |id, _| [@members.fetch(id).downcase, id.to_i] }
+      if @sort == "name"
+        @workload_rows.reverse! unless @ascending
+      else
+        @workload_rows.sort_by! { |id, row| [row.fetch(@sort.to_sym) * (@ascending ? 1 : -1), @members.fetch(id).downcase, id.to_i] }
+      end
+    end
+  end
+
+  def valid_month(value)
+    Date.iso8601("#{value}-01") if value.to_s.match?(/\A[0-9]{4}-(?:0[1-9]|1[0-2])\z/)
+  end
+
+  def h(str) = CGI.escapeHTML(str.to_s)
+  def content_for(*); ""; end
+  def csp_nonce_placeholder = "preview-nonce"
+  def pluralize(count, word) = "#{count} #{count == 1 ? word : "#{word}s"}"
+
+  def build_attrs(opts)
+    out = +""
+    opts.each do |k, v|
+      next if v.nil? || v == false
+      if k == :aria || k == :data
+        v.each { |ak, av| out << %( #{k}-#{ak.to_s.tr('_', '-')}="#{h(av)}") unless av.nil? }
+      elsif v == true
+        out << " #{k.to_s.tr('_', '-')}"
+      else
+        out << %( #{k.to_s.tr('_', '-')}="#{h(v)}")
+      end
+    end
+    out
+  end
+
+  def link_to(text, url, **opts)
+    %(<a href="#{h(url)}"#{build_attrs(opts)}>#{h(text)}</a>)
+  end
+
+  def hidden_field_tag(name, value, **opts)
+    %(<input type="hidden" name="#{h(name)}" value="#{h(value)}"#{build_attrs(opts)}>)
+  end
+
+  def text_field_tag(name, value = nil, **opts)
+    %(<input type="text" name="#{h(name)}" value="#{h(value)}"#{build_attrs(opts)}>)
+  end
+
+  def date_field_tag(name, value = nil, **opts)
+    %(<input type="date" name="#{h(name)}" value="#{h(value)}"#{build_attrs(opts)}>)
+  end
+
+  def check_box_tag(name, value = "1", checked = false, **opts)
+    %(<input type="checkbox" name="#{h(name)}" value="#{h(value)}"#{' checked' if checked}#{build_attrs(opts)}>)
+  end
+
+  def radio_button_tag(name, value, checked = false, **opts)
+    %(<input type="radio" name="#{h(name)}" value="#{h(value)}"#{' checked' if checked}#{build_attrs(opts)}>)
+  end
+
+  def options_for_select(container, selected = nil)
+    container.map do |item|
+      label, val = item.is_a?(Array) ? item : [item, item]
+      %(<option value="#{h(val)}"#{' selected' if selected.to_s == val.to_s && !selected.nil?}>#{h(label)}</option>)
+    end.join
+  end
+
+  def select_tag(name, option_tags, **opts)
+    prompt = opts.delete(:prompt)
+    include_blank = opts.delete(:include_blank)
+    prefix = if prompt
+               %(<option value="">#{h(prompt)}</option>)
+             elsif include_blank
+               %(<option value="">#{h(include_blank == true ? "" : include_blank)}</option>)
+             else
+               ""
+             end
+    %(<select name="#{h(name)}"#{build_attrs(opts)}>#{prefix}#{option_tags}</select>)
+  end
+
+  def form_tag(url, **opts, &block)
+    multipart = opts.delete(:multipart)
+    enctype = multipart ? ' enctype="multipart/form-data"' : ""
+    body = capture(&block)
+    %(<form action="#{h(url)}" method="post"#{enctype}#{build_attrs(opts)}>#{body}</form>)
+  end
+
+  def button_to(label_or_url = nil, url_or_opts = nil, **opts, &block)
+    if block_given?
+      url = label_or_url
+      opts = url_or_opts.is_a?(Hash) ? url_or_opts.merge(opts) : opts
+      label = capture(&block)
+    else
+      label = h(label_or_url)
+      url = url_or_opts
+    end
+    params_hash = opts.delete(:params) || {}
+    form_class = opts.delete(:form_class) || "button_to"
+    inputs = params_hash.map { |k, v| v.nil? ? "" : hidden_field_tag(k, v) }.join
+    %(<form class="#{h(form_class)}" action="#{h(url)}" method="post">#{inputs}<button type="submit"#{build_attrs(opts)}>#{label}</button></form>)
+  end
+
+  def capture(&block)
+    prev = @_erbout
+    @_erbout = +""
+    res = block.call
+    out = @_erbout.empty? ? res.to_s : @_erbout
+    @_erbout = prev
+    out
+  end
+
+  def preprocess_erb(src)
+    stack = []
+    src.gsub(/<%(=?)(.*?)%>/m) do |match|
+      eq, code = $1, $2
+      stripped = code.strip
+      if eq == "=" && stripped =~ /\bdo(\s*\|[^|]*\|)?\s*\z/
+        stack.push(:block_out)
+        "<% @_erbout << (#{code} %>"
+      elsif eq.empty?
+        if stripped =~ /\Aend\b/
+          kind = stack.pop
+          kind == :block_out ? "<% #{code}).to_s %>" : match
+        else
+          if stripped =~ /\A(if|unless|case|while|until|for|begin)\b/ || stripped =~ /\bdo(\s*\|[^|]*\|)?\s*\z/
+            stack.push(:normal)
+          end
+          match
+        end
+      else
+        match
+      end
+    end
+  end
+
+  def render(template_or_opts, **locals)
+    if template_or_opts.is_a?(Hash)
+      name = template_or_opts[:partial]
+      locals = template_or_opts[:locals] || {}
+    else
+      name = template_or_opts
+    end
+    dir, base = name.include?("/") ? name.split("/", 2) : ["library_roster", name]
+    path = File.join(ROOT, "app", "views", dir, base == "index" ? "index.html.erb" : "_#{base}.html.erb")
+    src = preprocess_erb(File.read(path))
+    b = binding
+    b.local_variable_set(:local_assigns, locals)
+    locals.each { |k, v| b.local_variable_set(k, v) }
+    prev_out = @_erbout
+    out = ERB.new(src, trim_mode: "-", eoutvar: "@_erbout").result(b)
+    @_erbout = prev_out
+    out
+  end
+end
+
+def expand_scss_selectors(parents, raw_sel)
+  children = raw_sel.split(",").map(&:strip)
+  return children if parents.empty?
+  parents.flat_map do |p|
+    children.map do |c|
+      c.include?("&") ? c.gsub("&", p) : "#{p} #{c}"
+    end
+  end
+end
+
+def flatten_scss(src, parents = [])
+  out = +""
+  decls = +""
+  i = 0
+  n = src.length
+  while i < n
+    # Skip whitespace and comments
+    if src[i..i + 1] == "/*"
+      j = src.index("*/", i + 2)
+      i = j ? j + 2 : n
+      next
+    elsif src[i..i + 1] == "//"
+      j = src.index("\n", i + 2)
+      i = j ? j + 1 : n
+      next
+    end
+    # Find next ; or { (ignoring strings/parens)
+    j = i
+    paren = 0
+    in_str = nil
+    while j < n
+      ch = src[j]
+      if in_str
+        in_str = nil if ch == in_str && src[j - 1] != "\\"
+      elsif ch == '"' || ch == "'"
+        in_str = ch
+      elsif ch == "("
+        paren += 1
+      elsif ch == ")"
+        paren -= 1 if paren > 0
+      elsif paren == 0 && (ch == ";" || ch == "{")
+        break
+      end
+      j += 1
+    end
+    break if j >= n
+    chunk = src[i...j].strip
+    if src[j] == ";"
+      decls << "  #{chunk};\n" unless chunk.empty?
+      i = j + 1
+    else
+      # Find matching }
+      depth = 1
+      k = j + 1
+      in_str = nil
+      while k < n && depth > 0
+        ch = src[k]
+        if in_str
+          in_str = nil if ch == in_str && src[k - 1] != "\\"
+        elsif ch == '"' || ch == "'"
+          in_str = ch
+        elsif ch == "{"
+          depth += 1
+        elsif ch == "}"
+          depth -= 1
+        end
+        k += 1
+      end
+      inner = src[(j + 1)...(k - 1)]
+      if chunk.start_with?("@media", "@supports")
+        out << "#{chunk} {\n#{flatten_scss(inner, parents)}}\n"
+      else
+        next_parents = expand_scss_selectors(parents, chunk)
+        out << flatten_scss(inner, next_parents)
+      end
+      i = k
+    end
+  end
+  decls.empty? ? out : "#{parents.join(", ")} {\n#{decls}}\n#{out}"
+end
+
+def compile_scss
+  scss = File.read(File.join(ROOT, "assets", "stylesheets", "library-roster.scss"))
+  expanded = (1..7).map do |n|
+    extra = n > 2 ? " &__grid[data-columns=\"#{n}\"] { min-width: #{n * 10}rem; }" : ""
+    "&__grid[data-columns=\"#{n}\"] { grid-template-columns: repeat(#{n}, minmax(0, 1fr)); }#{extra}"
+  end.join("\n")
+  scss = scss.sub(/@for \$n from 1 through 7 \{.*?\n  \}/m, expanded)
+  flatten_scss(scss)
+end
+
+STATUS_MESSAGES = {
+  "add_guest" => "Guest added.",
+  "guest_block" => "Guest availability saved.",
+  "guest_unblock" => "Guest availability saved.",
+  "link_guest" => "Shifts and history linked.",
+  "offer_swap" => "Open offer posted.",
+  "propose_swap" => "Swap proposal sent.",
+  "withdraw_offer" => "Offer withdrawn.",
+  "claim_offer" => "Swap updated.",
+  "accept_swap" => "Swap accepted. Both shifts updated.",
+  "decline_swap" => "Swap declined.",
+  "cancel_swap" => "Proposal withdrawn.",
+  "pause" => "Time away saved.",
+  "remove_pause" => "Time away removed.",
+  "block" => "Marked unavailable.",
+  "unblock" => "Marked available.",
+  "cover" => "You volunteered for this shift.",
+  "volunteer" => "You volunteered for this shift.",
+  "withdraw_signup" => "Sign-up withdrawn.",
+  "notification_preferences" => "Notification preferences saved.",
+  "partner_preference" => "Shift partner saved.",
+  "weekday_availability" => "Usual availability saved.",
+  "preference" => "Shift preferences saved.",
+  "review_dates" => "Availability review saved.",
+  "assign_seat" => "Assignment saved.",
+  "manual_schedule" => "Shift scheduled.",
+  "close_day" => "Library closed.",
+  "reopen_day" => "Library reopened. Shifts are open for cover.",
+  "roster_days" => "Library open days saved.",
+}.freeze
+
+def parse_query(str)
+  out = Hash.new { |h, k| h[k] = [] }
+  str.to_s.split("&").each do |pair|
+    next if pair.empty?
+    k, v = pair.split("=", 2)
+    out[CGI.unescape(k.to_s)] << CGI.unescape(v.to_s)
+  end
+  out
+end
+
+def parse_multipart(body, boundary)
+  out = Hash.new { |h, k| h[k] = [] }
+  body.split("--#{boundary}").each do |part|
+    next if part.strip.empty? || part.strip == "--"
+    head, content = part.split("\r\n\r\n", 2)
+    next unless head && content
+    out[$1] << content.sub(/\r\n\z/, "") if head =~ /name="([^"]+)"/
+  end
+  out
+end
+
+def send_response(client, status, content_type, body, location: nil)
+  headers = ["HTTP/1.1 #{status}"]
+  headers << "Location: #{location}" if location
+  headers << "Content-Type: #{content_type}" if content_type
+  headers << "Content-Length: #{body.bytesize}"
+  headers << "Connection: close"
+  client.write(headers.join("\r\n") + "\r\n\r\n" + body)
+end
+
+def render_page(ctx, current_actor)
+  body = ctx.render("library_roster/index")
+  options = MEMBERS.map do |id, name|
+    role = ADMINS.include?(id) ? " (admin)" : MANAGERS.include?(id) ? " (manager)" : ""
+    %(<option value="#{id}"#{' selected' if id == current_actor}>#{name}#{role}</option>)
+  end.join
+  <<~HTML
+    <!doctype html>
+    <html lang="en">
+    <head>
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      <title>Library roster (Local Preview)</title>
+      <link rel="stylesheet" href="/library-roster.css">
+      <style>
+        :root {
+          --primary: #151515;
+          --secondary: #ffffff;
+          --tertiary: #0736ca;
+          --tertiary-hover: #052899;
+          --primary-low: #d3d3d3;
+          --primary-very-low: #f3f2ef;
+          --primary-low-mid: #b5b5b5;
+          --primary-medium: #666666;
+          --primary-high: #444444;
+          --danger-high: #923b34;
+        }
+        body { margin: 0; font: 15px/1.45 -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif; background: var(--secondary); color: var(--primary); }
+        .preview-bar { background: #151515; color: #fff; padding: 8px 16px; display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 13px; flex-wrap: wrap; }
+        .preview-bar__controls { display: flex; align-items: center; gap: 10px; }
+        .preview-bar select, .preview-bar button { background: #fff; color: #151515; border: 0; border-radius: 2px; padding: 3px 8px; font: inherit; cursor: pointer; }
+      </style>
+    </head>
+    <body>
+      <div class="preview-bar">
+        <strong>Local ERB Preview (live-reloads views &amp; CSS)</strong>
+        <div class="preview-bar__controls">
+          <form action="/switch-user" method="post" style="margin:0;display:flex;gap:6px;align-items:center">
+            <label>Acting as: <select name="actor" onchange="this.form.submit()">#{options}</select></label>
+          </form>
+          <form action="/reset-state" method="post" style="margin:0">
+            <button type="submit">Reset data</button>
+          </form>
+        </div>
+      </div>
+      #{body}
+    </body>
+    </html>
+  HTML
+end
+
+current_actor = "1"
+flash_store = {}
+port = Integer(ENV.fetch("PORT", "4567"))
+
+server = TCPServer.new("127.0.0.1", port)
+trap("INT") { server.close; exit }
+$stdout.sync = true
+puts "Preview server running at http://127.0.0.1:#{port}/library-roster"
+
+loop do
+  client = server.accept
+  begin
+    request_line = client.gets
+    next unless request_line
+    method, full_path, _ = request_line.split(" ", 3)
+    path, qs = full_path.split("?", 2)
+    headers = {}
+    while (line = client.gets) && line != "\r\n"
+      k, v = line.split(":", 2)
+      headers[k.downcase] = v.strip if k && v
+    end
+    body_str = headers["content-length"] ? client.read(headers["content-length"].to_i) : ""
+    raw_query = parse_query(qs)
+    if method == "POST"
+      ct = headers["content-type"].to_s
+      post_data = if ct =~ /multipart\/form-data;\s*boundary=(.+)/
+                    parse_multipart(body_str, $1.strip.delete('"'))
+                  else
+                    parse_query(body_str)
+                  end
+      post_data.each { |k, v| raw_query[k] = v }
+    end
+
+    if path == "/library-roster.css"
+      send_response(client, "200 OK", "text/css; charset=utf-8", compile_scss)
+    elsif path == "/switch-user" && method == "POST"
+      actor_val = raw_query["actor"].first
+      current_actor = actor_val if MEMBERS.key?(actor_val)
+      send_response(client, "303 See Other", "text/plain", "", location: "/library-roster")
+    elsif path == "/reset-state" && method == "POST"
+      state = build_seed_state
+      flash_store[:roster_status] = "Preview data reset."
+      send_response(client, "303 See Other", "text/plain", "", location: "/library-roster")
+    elsif path == "/"
+      send_response(client, "303 See Other", "text/plain", "", location: "/library-roster")
+    elsif path == "/library-roster"
+      params = {}
+      raw_query.each do |k, vals|
+        if k.end_with?("[]")
+          params[k.delete_suffix("[]").to_sym] = vals
+        else
+          params[k.to_sym] = vals.last.to_s
+        end
+      end
+
+      if method == "POST"
+        if params[:operation] == "schedule"
+          roster = LibraryRoster.new(JSON.parse(JSON.generate(state)), MEMBERS.dup, TODAY)
+          regenerate = params[:regenerate] == "1"
+          previous = roster.sessions.transform_values { |s| s["seats"].map { |seat| seat["user"] } } if regenerate
+          scheduled = roster.change("schedule", current_actor, true, params)
+          assignments = scheduled.to_h { |k| [k, roster.sessions.fetch(k)["seats"].map { |seat| seat["user"] }] }
+          proposed = assignments.transform_values { |ids| ids.map { |id| roster.members[id] } }
+          dates = proposed.keys.map { |k| k.split("/").first }.uniq
+          gen_from, gen_through = dates.minmax
+          unchecked = roster.members.except(*roster.guests.keys).filter_map do |id, name|
+            through = roster.preference(id)["through"].to_s
+            [name, through] if dates.any? { |d| d > through && roster.available_on_date?(id, d) }
+          end.sort_by { |name, _| name.downcase }
+          token = Digest::SHA256.hexdigest(JSON.generate([params[:day], params[:weeks], regenerate, previous&.slice(*scheduled), assignments, proposed]))
+
+          if params[:preview_token].present? && params[:preview_token] == token && proposed.any?
+            real_roster = LibraryRoster.new(state, MEMBERS.dup, TODAY)
+            real_roster.change("schedule", current_actor, true, params)
+            flash_store[:roster_status] = "Shifts added to the roster."
+            send_response(client, "303 See Other", "text/plain", "", location: "/library-roster?panel=scheduled#roster-table")
+          else
+            ctx = ViewContext.new(
+              actor: current_actor, params: params.merge(view: "manage", tool: "generate"), flash: {},
+              state: state, proposed: proposed, preview_token: token,
+              preview_changed: params[:preview_token].present?, regenerate: regenerate,
+              generated_from: gen_from, generated_through: gen_through, unchecked_librarians: unchecked
+            )
+            send_response(client, "200 OK", "text/html; charset=utf-8", render_page(ctx, current_actor))
+          end
+        else
+          begin
+            roster = LibraryRoster.new(state, MEMBERS.dup, TODAY)
+            can_manage = MANAGERS.include?(current_actor)
+            if params[:operation] == "roster_days"
+              roster.change_days(params[:days], admin: ADMINS.include?(current_actor))
+            else
+              roster.change(params[:operation], current_actor, can_manage, params)
+            end
+            panel = {
+              "weekday_availability" => "weekdays", "preference" => "preferences", "partner_preference" => "preferences",
+              "notification_preferences" => "notifications", "review_dates" => "review", "pause" => "pause", "remove_pause" => "pause",
+            }[params[:operation]]
+            tool = case params[:operation]
+                   when "add_guest", "link_guest", "guest_block", "guest_unblock" then "guests"
+                   when "close_day", "reopen_day" then "closures"
+                   when "assign_seat", "manual_schedule" then "assignments"
+                   when "roster_days" then "days"
+                   end
+            view = tool ? "manage" : params[:view].presence_in(%w[calendar availability shifts swaps manage])
+            query = { view: view, tool: tool || params[:tool].presence_in(%w[assignments]), panel: panel, month: params[:month].presence }.compact
+            flash_store[:roster_status] = STATUS_MESSAGES[params[:operation]]
+            dest = "/library-roster"
+            dest += "?#{query.to_query}" if query.any?
+            send_response(client, "303 See Other", "text/plain", "", location: dest)
+          rescue LibraryRoster::GuestLinkConflict => e
+            flash_store[:guest_link_error] = e.message
+            send_response(client, "303 See Other", "text/plain", "", location: "/library-roster?panel=guests#guest-volunteers")
+          rescue => e
+            flash_store[:roster_status] = "Error: #{e.message}"
+            send_response(client, "303 See Other", "text/plain", "", location: "/library-roster")
+          end
+        end
+      else
+        flash = flash_store.dup
+        flash_store.clear
+        ctx = ViewContext.new(actor: current_actor, params: params, flash: flash, state: state)
+        send_response(client, "200 OK", "text/html; charset=utf-8", render_page(ctx, current_actor))
+      end
+    elsif path == "/library-roster/history" && method == "POST"
+      csv = (raw_query["file"].first || raw_query["csv"].first).to_s.force_encoding("UTF-8")
+      roster = LibraryRoster.new(state, MEMBERS.dup, TODAY)
+      preview = LibraryRosterImport.new(csv, roster, roster.members, TODAY)
+      if raw_query["commit_import"].first == "yes" && preview.errors.empty?
+        preview.apply!
+        flash_store[:roster_status] = "#{preview.added} new assignments · #{preview.skipped} unchanged rows"
+        send_response(client, "303 See Other", "text/plain", "", location: "/library-roster?view=manage&tool=workload#workload")
+      else
+        ctx = ViewContext.new(actor: current_actor, params: { view: "manage", tool: "import" }, flash: {}, state: state, preview: preview, csv: csv)
+        send_response(client, "200 OK", "text/html; charset=utf-8", render_page(ctx, current_actor))
+      end
+    else
+      send_response(client, "404 Not Found", "text/plain", "Not Found")
+    end
+  rescue => e
+    warn "#{e.class}: #{e.message}\n#{e.backtrace.first(5).join("\n")}"
+    send_response(client, "500 Internal Server Error", "text/plain", "#{e.class}: #{e.message}") rescue nil
+  ensure
+    client.close rescue nil
+  end
+end
