@@ -36,10 +36,10 @@ RSpec.describe "Library roster" do
     publish_schedule
     sign_in(librarian)
     post "/library-roster", params: { operation: "block", day: saturday, period: "Morning" }
-    get "/library-roster", params: { view: "manage", tool: "unavailable" }
+    get "/library-roster", params: { view: "manage", tool: "unavailable", fragment: "1" }
     expect(response.body).not_to include('id="shift-unavailability"')
     sign_in(admin)
-    get "/library-roster", params: { view: "manage", tool: "unavailable" }
+    get "/library-roster", params: { view: "manage", tool: "unavailable", fragment: "1" }
     report = Nokogiri::HTML5(response.body).at_css("#shift-unavailability")
     expect(report.css("tbody tr").map(&:text).join).to include("Morning", librarian.username)
     expect(report.css("tbody tr").map(&:text).join).not_to include("Afternoon")
@@ -84,6 +84,9 @@ RSpec.describe "Library roster" do
 
   it "renders the roster, persists assignments and revises the same calendar reply on closure" do
     sign_in(admin)
+    get "/library-roster.json"
+    expect(response).to have_http_status(:ok)
+    expect(response.parsed_body["html"]).to include("Library roster")
     get "/library-roster"
     expect(response).to have_http_status(:ok)
 
@@ -122,7 +125,7 @@ RSpec.describe "Library roster" do
     sign_in(librarian)
     post "/library-roster", params: { operation: "partner_preference", partner_mode: "only", partner_id: partner.id }
     expect(response).to have_http_status(:see_other)
-    get "/library-roster", params: { panel: "preferences" }
+    get "/library-roster", params: { panel: "preferences", fragment: "1" }
     expect(response).to have_http_status(:ok)
     expect(response.body).to include("Only with #{partner.username}")
     [librarian, admin].each do |invalid|
@@ -139,7 +142,7 @@ RSpec.describe "Library roster" do
     sign_in(admin)
     post "/library-roster", params: { operation: "add_guest", name: "River" }
     expect(response).to have_http_status(:see_other)
-    get "/library-roster", params: { panel: "guests" }
+    get "/library-roster", params: { panel: "guests", fragment: "1" }
     expect(response).to have_http_status(:ok)
     expect(response.body).to include("River")
     publish_schedule
@@ -293,7 +296,7 @@ RSpec.describe "Library roster" do
   it "keeps a future volunteer in their month and protects the booking from a stale calendar block" do
     sign_in(librarian)
     month = saturday[0, 7]
-    get "/library-roster", params: { month: month }
+    get "/library-roster", params: { month: month, fragment: "1" }
     page = Nokogiri::HTML5(response.body)
     expect(page.css('nav[aria-label="Roster views"] a').map(&:text).map(&:strip)).to eq(["Calendar", "Availability", "My shifts", "Swaps"])
     expect(page.at_css(".el-roster__volunteer")).to be_present
@@ -302,12 +305,15 @@ RSpec.describe "Library roster" do
     expect(response.location).to include("month=#{month}")
     post "/library-roster", params: { operation: "block", day: saturday, calendar_toggle: "1" }
     expect(response).to have_http_status(:bad_request)
-    get "/library-roster", params: { view: "shifts" }
+    get "/library-roster", params: { view: "shifts", fragment: "1" }
     expect(response.body).to include("Withdraw sign-up", Date.iso8601(saturday).strftime("%-d %B"))
   end
 
   it "lets an ordinary librarian view the roster and rejects their scheduling request" do
     sign_in(librarian)
+    get "/library-roster.json"
+    expect(response).to have_http_status(:ok)
+    expect(response.parsed_body["html"]).to include("Library roster")
     get "/library-roster"
     expect(response).to have_http_status(:ok)
     post "/library-roster", params: { operation: "schedule", day: saturday, weeks: 1 }
@@ -358,5 +364,26 @@ RSpec.describe "Library roster" do
     post "/library-roster", params: { operation: "assign_seat", shift: "#{saturday}/Morning", seat: 0, user: "" }
     expect(response).to have_http_status(:see_other)
     expect(LibraryRosterStore.read(LibraryRosterStore.members).last.sessions.dig("#{saturday}/Morning", "seats").first["user"]).to be_nil
+  end
+
+  it "serves Ember JSON fragments without inline scripts and preserves canonical URLs and fragments" do
+    sign_in(admin)
+    get "/library-roster.json", params: { view: "manage", tool: "import" }
+    expect(response).to have_http_status(:ok)
+    expect(response.parsed_body["html"]).to include("Library roster")
+    expect(response.parsed_body["html"]).not_to include("<script")
+    expect(response.parsed_body["url"]).to eq("/library-roster?tool=import&view=manage").or eq("/library-roster?view=manage&tool=import")
+
+    post "/library-roster/history.json", params: { csv: "date,shift,username\n2020-01-04,Morning,#{librarian.username}\n" }
+    expect(response).to have_http_status(:ok)
+    expect(response.parsed_body["url"]).to start_with("/library-roster?")
+    expect(response.parsed_body["url"]).not_to include("/library-roster/history")
+
+    post "/library-roster/history.json", params: { csv: "date,shift,username\n2020-01-04,Morning,#{librarian.username}\n", commit_import: "yes" }
+    expect(response).to have_http_status(:see_other)
+    expect(response.location).to include("/library-roster.json?view=manage&tool=workload")
+    get response.location
+    expect(response).to have_http_status(:ok)
+    expect(response.parsed_body["url"]).to end_with("#workload")
   end
 end
