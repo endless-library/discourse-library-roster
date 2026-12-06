@@ -57,9 +57,18 @@ class LibraryRoster
     preferences.fetch(id, { "away" => [], "out" => false })
   end
 
-  def weekday_available?(id, weekday)
+  def shift_available?(id, weekday, period = nil)
     return true if guests.key?(id)
-    preference(id).fetch("weekday_availability", {}).fetch(weekday) { @weekday_defaults.include?(weekday) }
+    avail = preference(id).fetch("weekday_availability", {})
+    if period
+      avail.fetch("#{weekday}/#{period}") { avail.fetch(weekday) { @weekday_defaults.include?(weekday) } }
+    else
+      PERIODS.any? { |p| shift_available?(id, weekday, p) }
+    end
+  end
+
+  def weekday_available?(id, weekday)
+    shift_available?(id, weekday)
   end
 
   def available_on_date?(id, day)
@@ -143,7 +152,9 @@ class LibraryRoster
   end
 
   def eligible?(id, key)
-    @members.key?(id) && available_on_date?(id, key.split("/").first) && !blocked?(id, key)
+    day, period = key.split("/")
+    weekday = Date.iso8601(day).strftime("%A")
+    @members.key?(id) && !paused?(id, day) && shift_available?(id, weekday, period) && !blocked?(id, key)
   end
 
   def swap_possible?(from, offered, to, wanted)
@@ -336,12 +347,27 @@ class LibraryRoster
     when "weekday_availability"
       raise Discourse::InvalidAccess unless @members.key?(actor) && !guests.key?(actor)
       weekday, value = params.values_at(:weekday, :value)
+      period = params[:period].to_s
+      period = nil if period.empty?
       raise Discourse::InvalidParameters if !Date::DAYNAMES.include?(weekday) || !%w[0 1].include?(value)
-      if value == "0" && days.none? { |d| d != weekday && weekday_available?(actor, d) }
-        raise Discourse::InvalidParameters, "Keep at least one day selected. Use Time away to step out of the rotation."
+      raise Discourse::InvalidParameters if period && !PERIODS.include?(period)
+      if value == "0"
+        remaining = days.any? do |d|
+          PERIODS.any? do |p|
+            next false if d == weekday && (period.nil? || p == period)
+            shift_available?(actor, d, p)
+          end
+        end
+        raise Discourse::InvalidParameters, "Keep at least one shift selected. Use Time away to step out of the rotation." unless remaining
       end
       pref = preferences[actor] ||= preference(actor)
-      (pref["weekday_availability"] ||= {})[weekday] = value == "1"
+      avail = pref["weekday_availability"] ||= {}
+      if period
+        avail["#{weekday}/#{period}"] = value == "1"
+      else
+        avail[weekday] = value == "1"
+        PERIODS.each { |p| avail["#{weekday}/#{p}"] = value == "1" }
+      end
     when "preference"
       raise Discourse::InvalidAccess unless @members.key?(actor)
       field = params[:field]
