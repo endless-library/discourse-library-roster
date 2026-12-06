@@ -1,0 +1,18 @@
+<% action_path = "#{endpoint}?view=shifts" %>
+<% if @my_shifts.empty? %><p><%= @roster.paused?(@actor, @today) ? "You’re opted out." : "No upcoming assignments." %></p><% end %>
+<% [ ["Next shift", @my_shifts.take(1)], ["Later shifts", @my_shifts.drop(1)] ].each do |title, rows| %>
+  <% next if rows.empty? %><section class="el-roster__agenda" id="<%= title == "Next shift" ? "my-next-shift" : "later-shifts" %>"><h2><%= title %></h2>
+    <% rows.each do |key, shift| %>
+      <% day, period = key.split("/") %><% date = Date.iso8601(day) %>
+      <% partners = shift.fetch("seats").reject { |seat| seat["user"] == @actor } %>
+      <div class="el-roster__agenda-row"><time datetime="<%= day %>"><b><%= date.strftime("%-d %B") %></b><small><%= date.strftime("%A") %></small></time>
+        <strong><%= {"Morning" => "AM", "Afternoon" => "PM"}.fetch(period, "All day") %></strong>
+        <span><%= partners.empty? ? "Solo shift" : partners.map { |seat| seat["user"] ? "With #{@names[seat['user']]}" : "Second librarian needed" }.join(" & ") %>
+          <% if (note = @roster.notes[@roster.week_start(date).iso8601]).present? %><small><%= note %></small><% end %>
+        </span>
+        <% if @roster.upcoming_shift?(key) %><%= render "library_roster/shift_action", key: key, shift: shift, endpoint: action_path %>
+          <% if params[:swap] == key %><%= render "library_roster/swap_form", key: key, endpoint: action_path %><% end %>
+        <% end %></div>
+    <% end %>
+  </section>
+<% end %>

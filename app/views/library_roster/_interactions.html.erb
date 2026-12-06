@@ -1,0 +1,69 @@
+<script nonce="<%= csp_nonce_placeholder %>">
+(() => {
+  const roster = document.querySelector("[data-roster]");
+  const storageKey = "library-roster-month-position";
+  roster.addEventListener("click", event => {
+    const link = event.target.closest("a[data-month-move]");
+    if (!link || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    try {
+      sessionStorage.setItem(storageKey, JSON.stringify({
+        path: link.href, top: window.scrollY, control: link.dataset.monthMove,
+        keyboard: event.detail === 0
+      }));
+    } catch {}
+  });
+  try {
+    const position = JSON.parse(sessionStorage.getItem(storageKey));
+    sessionStorage.removeItem(storageKey);
+    if (position?.path === location.href) {
+      const month = roster.querySelector(".el-roster__month");
+      month.style.minHeight = Math.max(0, position.top + innerHeight - month.getBoundingClientRect().top - scrollY) + "px";
+      if (position.keyboard) {
+        const control = [...month.querySelectorAll("[data-month-move]")].find(link => link.dataset.monthMove === position.control);
+        (control || month.querySelector("[data-month-move]")).focus({preventScroll: true});
+      }
+      window.scrollTo({top: position.top, behavior: "instant"});
+    }
+  } catch {}
+  roster.addEventListener("change", event => {
+    if (event.target.matches("[data-notification] input[type=checkbox]")) event.target.form.requestSubmit();
+    if (event.target.matches("[data-partner-form] input[name=partner_mode]")) {
+      const form = event.target.form;
+      const active = event.target.value !== "none";
+      form.querySelectorAll("[data-partner-field]").forEach(el => { el.hidden = !active; });
+      const select = form.elements.partner_id;
+      select.disabled = !active;
+      select.required = active;
+      if (!active) form.requestSubmit();
+    }
+    if (event.target.matches("[data-pause-form] input[name=first]")) {
+      const last = event.target.form.elements.last;
+      if (last) last.min = event.target.value || event.target.min;
+    }
+    const form = event.target.closest(".el-roster__generate");
+    if (form) roster.querySelector(".el-roster__proposal")?.remove();
+  });
+  roster.addEventListener("toggle", event => {
+    const details = event.target;
+    if (!details.matches("details.el-roster__volunteer") || !details.open) return;
+    roster.querySelectorAll(".el-roster__volunteer[open]").forEach(other => {
+      if (details !== other) other.open = false;
+    });
+    details.querySelector("button").focus({preventScroll: true});
+  }, true);
+  roster.addEventListener("keydown", event => {
+    const details = event.target.closest(".el-roster__volunteer[open]");
+    if (details && event.key === "Escape") {
+      details.open = false;
+      details.querySelector("summary").focus({preventScroll: true});
+    }
+  });
+  // Older reminder and swap messages linked to anchors on the single-page roster.
+  if (!location.search && (location.hash.startsWith("#swap-") || location.hash === "#my-next-shift" || location.hash === "#workload")) {
+    const target = new URL(location.href);
+    target.searchParams.set("view", location.hash === "#my-next-shift" ? "shifts" : location.hash === "#workload" ? "manage" : "swaps");
+    if (location.hash === "#workload") target.searchParams.set("tool", "workload");
+    location.replace(target.href);
+  }
+})();
+</script>

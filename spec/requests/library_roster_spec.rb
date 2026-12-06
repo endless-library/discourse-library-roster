@@ -31,6 +31,20 @@ RSpec.describe "Library roster" do
     }
   end
 
+  it "shows shift unavailability only to roster managers" do
+    sign_in(admin)
+    publish_schedule
+    sign_in(librarian)
+    post "/library-roster", params: { operation: "block", day: saturday, period: "Morning" }
+    get "/library-roster", params: { view: "manage", tool: "unavailable" }
+    expect(response.body).not_to include('id="shift-unavailability"')
+    sign_in(admin)
+    get "/library-roster", params: { view: "manage", tool: "unavailable" }
+    report = Nokogiri::HTML5(response.body).at_css("#shift-unavailability")
+    expect(report.css("tbody tr").map(&:text).join).to include("Morning", librarian.username)
+    expect(report.css("tbody tr").map(&:text).join).not_to include("Afternoon")
+  end
+
   it "publishes only after a manager reviews the current assignments" do
     sign_in(admin)
     token = preview_schedule
@@ -47,6 +61,25 @@ RSpec.describe "Library roster" do
     publish_schedule(replacement)
     expect(response).to have_http_status(:see_other)
     expect(LibraryRosterStore.read(LibraryRosterStore.members).last.sessions.size).to eq(4)
+  end
+
+  it "warns about incomplete availability reviews and can publish even if the warning changes" do
+    sign_in(librarian)
+    post "/library-roster", params: { operation: "review_dates", through: saturday }
+    expect(response).to have_http_status(:see_other)
+
+    sign_in(admin)
+    token = preview_schedule
+    warning = Nokogiri::HTML5(response.body).at_css(".el-roster__review-warning")
+    expect(warning.at_css("li").text).to include(librarian.username, "Reviewed through")
+
+    sign_in(librarian)
+    post "/library-roster", params: { operation: "review_dates", through: (Date.iso8601(saturday) + 1).iso8601 }
+    expect(response).to have_http_status(:see_other)
+
+    sign_in(admin)
+    publish_schedule(token)
+    expect(response).to have_http_status(:see_other)
   end
 
   it "renders the roster, persists assignments and revises the same calendar reply on closure" do
@@ -255,6 +288,22 @@ RSpec.describe "Library roster" do
     expect(response).to have_http_status(:see_other)
     expect(personal_event_ids(first) & [am_id, pm_id]).to be_empty
     expect(personal_event_ids(second) & [am_id, pm_id]).to be_empty
+  end
+
+  it "keeps a future volunteer in their month and protects the booking from a stale calendar block" do
+    sign_in(librarian)
+    month = saturday[0, 7]
+    get "/library-roster", params: { month: month }
+    page = Nokogiri::HTML5(response.body)
+    expect(page.css('nav[aria-label="Roster views"] a').map(&:text).map(&:strip)).to eq(["Calendar", "Availability", "My shifts", "Swaps"])
+    expect(page.at_css(".el-roster__volunteer")).to be_present
+    post "/library-roster", params: { operation: "volunteer", shift: "#{saturday}/Morning", period: "Morning", day: saturday, advance: "1", view: "calendar", month: month }
+    expect(response).to have_http_status(:see_other)
+    expect(response.location).to include("month=#{month}")
+    post "/library-roster", params: { operation: "block", day: saturday, calendar_toggle: "1" }
+    expect(response).to have_http_status(:bad_request)
+    get "/library-roster", params: { view: "shifts" }
+    expect(response.body).to include("Withdraw sign-up", Date.iso8601(saturday).strftime("%-d %B"))
   end
 
   it "lets an ordinary librarian view the roster and rejects their scheduling request" do

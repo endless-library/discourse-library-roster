@@ -1,0 +1,51 @@
+<section class="el-roster__proposal" aria-label="Proposed shifts">
+  <h3>Proposed shifts</h3>
+  <% endpoint = "#{Discourse.base_path}/library-roster" %>
+  <% if @preview_changed %>
+    <p role="status">The roster changed since you opened the preview. Review the current assignments before publishing.</p>
+  <% end %>
+  <% if @proposed.empty? %>
+    <p>No new shifts for these dates.</p>
+  <% else %>
+    <% date_range = [@generated_from, @generated_through].uniq.map { |day| Date.iso8601(day).strftime("%-d %b %Y") }.join(" – ") %>
+    <p class="el-roster__preview-range"><%= pluralize(@proposed.size, "shift") %>, <%= date_range %></p>
+    <% if @regenerate %>
+      <p>Publishing may change automatic assignments. Volunteers and older bookings keep their places.</p>
+    <% end %>
+    <div class="el-roster__scroll" tabindex="0" role="region" aria-label="Proposed assignments">
+      <table>
+        <thead><tr><th scope="col">Date</th><% LibraryRoster::PERIODS.each do |period| %><th scope="col"><%= period %></th><% end %></tr></thead>
+        <tbody>
+          <% @proposed.keys.map { |key| key.split("/").first }.uniq.sort.each do |day| %>
+            <% date = Date.iso8601(day) %>
+            <tr>
+              <th scope="row"><time datetime="<%= day %>"><%= date.strftime("%-d %b") %></time><small><%= date.strftime("%A") %></small></th>
+              <% LibraryRoster::PERIODS.each do |period| %>
+                <% names = @proposed["#{day}/#{period}"] %>
+                <td><%= names ? names.map { |name| name || "Coverage needed" }.join(" & ") : "-" %></td>
+              <% end %>
+            </tr>
+          <% end %>
+        </tbody>
+      </table>
+    </div>
+    <% if @unchecked_librarians.any? %>
+      <details class="el-roster__review-warning">
+        <summary>Availability still to check (<%= pluralize(@unchecked_librarians.size, "librarian") %>)</summary>
+        <ul>
+          <% @unchecked_librarians.group_by(&:last).each do |through, entries| %>
+            <li><strong><%= through.present? ? "Reviewed through #{Date.iso8601(through).strftime("%-d %b %Y")}" : "No review yet" %></strong> <%= entries.map(&:first).join(", ") %></li>
+          <% end %>
+        </ul>
+      </details>
+    <% end %>
+    <%= form_tag endpoint do %>
+      <%= hidden_field_tag :operation, "schedule" %>
+      <%= hidden_field_tag :day, params[:day] %>
+      <%= hidden_field_tag :weeks, params[:weeks] %>
+      <%= hidden_field_tag :preview_token, @preview_token %>
+      <%= hidden_field_tag :regenerate, "1" if @regenerate %>
+      <button><%= @regenerate ? "Publish regenerated roster" : "Add shifts to roster" %></button>
+    <% end %>
+  <% end %>
+</section>

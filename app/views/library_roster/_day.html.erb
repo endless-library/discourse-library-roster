@@ -1,0 +1,52 @@
+<% day = date.iso8601 %>
+<% periods = LibraryRoster::PERIODS %>
+<% keys = periods.map { |period| "#{day}/#{period}" } %>
+<% open_day = @roster.days.include?(date.strftime("%A")) && !@roster.sessions.key?(day) %>
+<% slots = keys.map { |key| @roster.sessions[key] } %>
+<% closed = slots.compact.any? && slots.compact.all? { |s| s["closed"] } && (slots.all? || !open_day) %>
+<% member = @members.key?(@actor) %>
+<% selectable = @roster.calendar_periods(@actor, day).map { |period| "#{day}/#{period}" } %>
+<% whole = selectable.any? && selectable.all? { |key| @roster.blocked?(@actor, key) } %>
+<% usual = member && !@roster.weekday_available?(@actor, date.strftime("%A")) %>
+<div class="el-roster__day <%= "#{part}-only" unless part == :whole %> <%= "is-closed" if closed %> <%= "is-past" if day < @today %> <%= "is-editing-swap" if local_assigns[:editing_swap] %>">
+<% unless part == :afternoon %><header><time datetime="<%= day %>"><%= date.day %></time>
+<% if closed %><small>Library closed</small>
+<% elsif member && @roster.paused?(@actor, day) %><small>Away</small>
+<% elsif selectable.any? %>
+  <% period = selectable.size == 1 ? selectable.first.split("/").last : nil %>
+  <% label = "#{whole ? 'Unblock' : 'Block'} #{period ? (period == 'Morning' ? 'AM' : 'PM') : 'day'}" %>
+  <span class="el-roster__day-actions"><% if usual && !whole %><small>Usually unavailable</small><% end %>
+  <%= button_to label, endpoint, params: {operation: whole ? "unblock" : "block", day: day, period: period, calendar_toggle: "1"}, class: ("blocked-text" if whole), aria: {label: "#{label}, #{day}"} %></span>
+<% end %></header><% end %>
+<% unless closed %>
+  <% keys.each_with_index do |key, index| %>
+    <% next if (part == :morning && index == 1) || (part == :afternoon && index.zero?) %>
+    <% shift = slots[index] %>
+    <% next unless shift || (open_day && @roster.upcoming_shift?(key)) %>
+    <% ids = Array(shift&.dig("seats")).map { |seat| seat["user"] } %>
+    <% blocked = member && @roster.blocked?(@actor, key) %>
+    <% period = periods[index] %>
+    <% toggle = selectable.include?(key) && (!usual || blocked) %>
+    <div class="el-roster__slot <%= 'blocked' if blocked %> <%= 'usual' if usual && !blocked && !ids.include?(@actor) && !shift&.dig('closed') %>">
+      <% slot_label = capture do %>
+        <strong><%= index.zero? ? "AM" : "PM" %></strong><span class="el-roster__people">
+        <% if shift&.dig("closed") %>Library closed<% elsif ids.compact.any? %>
+          <% ids.each_with_index do |id, i| %><% if i.positive? %><span class="el-roster__amp"> &amp; </span><% end %><span class="el-roster__person"><% if id == @actor %><b><%= @names[id] %> (you)</b><% else %><%= @names[id] || "Open" %><% end %></span><% end %>
+        <% end %></span>
+      <% end %>
+      <% if toggle %>
+        <%= button_to endpoint, params: {operation: blocked ? "unblock" : "block", day: day, period: period, calendar_toggle: "1"}, class: "el-roster__slot-label", aria: {label: "#{day} #{period}, #{ids.compact.map { |id| @names[id] }.join(' and ')}, mark #{blocked ? 'available' : 'unavailable'}", pressed: blocked} do %><%= slot_label %><% end %>
+      <% else %><div class="el-roster__slot-label"><%= slot_label %></div><% end %>
+      <% if blocked && !whole %><small class="blocked-text">Unavailable</small><% end %>
+      <% if member && !shift&.dig("closed") && @roster.upcoming_shift?(key) %>
+        <% if ids.include?(@actor) %><%= render "library_roster/shift_action", key: key, shift: shift, endpoint: endpoint %>
+        <% elsif (shift ? ids.include?(nil) : open_day) && @roster.available_to_volunteer?(@actor, key) && @roster.compatible_pair?(ids.compact + [@actor]) %>
+          <details class="el-roster__volunteer"><summary><span>Volunteer</span><span>Cancel</span><small class="el-roster__sr-only"> for <%= day %> <%= period %></small></summary>
+            <%= button_to endpoint, params: {operation: shift ? "cover" : "volunteer", shift: key, day: day, period: period, advance: (!shift || shift["advance_signup"] ? "1" : "0")}, aria: {label: "Confirm sign-up for #{day} #{period}", describedby: "terms-#{day}-#{index}"} do %>Confirm<% end %>
+          </details>
+          <small class="el-roster__terms" id="terms-<%= day %>-<%= index %>"><%= !shift || shift["advance_signup"] ? "You can withdraw until the roster is published." : "Once confirmed, you’ll need a swap to change this shift." %></small>
+        <% end %>
+      <% end %>
+    </div>
+  <% end %>
+<% end %></div>

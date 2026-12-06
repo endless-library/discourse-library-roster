@@ -1,0 +1,5 @@
+<% legacy = @roster.sessions.reject { |key, _| key.include?("/") } %>
+<% if legacy.any? %><h2>Previously scheduled all-day sessions</h2>
+<table><tbody><% legacy.sort.each do |day, shift| %><tr><th><%= day %></th><td>
+<%= render partial: "library_roster/seats", locals: {shift: shift, key: day, day: day, endpoint: endpoint} %>
+</td></tr><% end %></tbody></table><% end %>

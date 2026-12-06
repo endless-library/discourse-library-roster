@@ -1,0 +1,8 @@
+<% offer = @roster.offers.find { |_, o| o.values_at("from", "offered") == [@actor, key] } %>
+<% if shift["advance_signup"] %>
+  <%= button_to "Withdraw sign-up", endpoint, params: {operation: "withdraw_signup", shift: key} %>
+<% elsif offer %>
+  <%= button_to "Withdraw swap", endpoint, params: {operation: "withdraw_offer", id: offer.first} %>
+<% elsif params[:swap] != key %>
+  <%= link_to "Swap?", "#{endpoint}&swap=#{ERB::Util.url_encode(key)}#swap-editor", aria: {label: "Swap #{key.tr('/', ' ')}"} %>
+<% end %>

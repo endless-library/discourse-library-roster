@@ -1,0 +1,38 @@
+<% shift_date = Date.iso8601(key.split("/").first).strftime("%-d %B") %>
+<% shift_period = key.split("/").last || "All day" %>
+<% direct_targets = @roster.sessions.keys.sort_by { |k| [k.split("/").first, k.end_with?("/Afternoon") ? 1 : 0] }.flat_map do |other_key|
+  next [] if other_key == key || !@roster.upcoming_shift?(other_key)
+  shift = @roster.sessions[other_key]
+  next [] if shift["closed"]
+  other_day, other_period = other_key.split("/")
+  label_date = Date.iso8601(other_day).strftime("%-d %b")
+  shift["seats"].filter_map { |seat| seat["user"] }.uniq.sort_by { |id| @names[id].to_s.downcase }.filter_map do |other_id|
+    next unless @roster.swap_possible?(@actor, key, other_id, other_key)
+    ["#{label_date} · #{other_period || 'All day'} (#{@names[other_id]})", "#{other_id}|#{other_key}"]
+  end
+end %>
+<div id="swap-editor" class="el-roster__swap-editor">
+  <div class="el-roster__swap-editor-head">
+    <strong>Swap <%= shift_date %> · <%= shift_period %></strong>
+    <%= link_to "Cancel", endpoint %>
+  </div>
+  <%= form_tag endpoint, class: "el-roster__swap-open" do %>
+    <%= hidden_field_tag :operation, "offer_swap" %><%= hidden_field_tag :offered, key %>
+    <fieldset><legend class="el-roster__sr-only">Open swap options</legend>
+      <label><input type="radio" name="auto_accept" value="0" checked> Let me confirm the swap first</label>
+      <label><input type="radio" name="auto_accept" value="1"> Automatically accept a shift I’m available for</label>
+    </fieldset>
+    <button class="el-roster__swap-primary">Post open swap</button>
+  <% end %>
+  <% if direct_targets.any? %>
+    <details class="el-roster__direct-swap">
+      <summary>Or propose a specific swap</summary>
+      <%= form_tag endpoint, class: "el-roster__direct-swap-form" do %>
+        <%= hidden_field_tag :operation, "propose_swap" %><%= hidden_field_tag :offered, key %>
+        <label class="el-roster__sr-only" for="direct-swap-target">Shift to swap with</label>
+        <%= select_tag :target, options_for_select(direct_targets), id: "direct-swap-target", prompt: "Choose a shift and librarian", required: true %>
+        <button>Send proposal</button>
+      <% end %>
+    </details>
+  <% end %>
+</div>

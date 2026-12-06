@@ -1,0 +1,36 @@
+<% month_key = @month.strftime("%Y-%m") %>
+<% action_path = "#{endpoint}?view=calendar&month=#{month_key}" %>
+<% away_days = @members.key?(@actor) ? Array(@roster.preference(@actor)["away"]).filter_map { |entry| day = entry.split("/").first; Date.iso8601(day).strftime("%A") if day.start_with?(month_key) } : [] %>
+<% weekdays = (@roster.days + @roster.sessions.keys.filter_map { |key| Date.iso8601(key.split("/").first).strftime("%A") if key.start_with?(month_key) } + away_days).uniq %>
+<% weekdays = Date::DAYNAMES.rotate(1) & weekdays %>
+<section aria-label="Roster calendar" class="el-roster__month">
+<header><h2><%= @month.strftime("%B %Y") %></h2>
+<div class="el-roster__calendar-bar"><div class="el-roster__legend"><span><i class="blocked"></i>Your unavailable shifts</span><span><i class="usual"></i>Usually unavailable</span></div>
+<nav aria-label="Calendar months">
+<% if @month != @current_month %><%= link_to "This month", endpoint, data: { month_move: "current" } %><% end %>
+<% [-1, 1].each do |delta| %>
+  <% target = (@month >> delta).strftime("%Y-%m") %>
+  <%= link_to(delta.negative? ? "‹" : "›", "#{endpoint}?month=#{target}", aria: {label: delta.negative? ? "Previous month" : "Next month"}, data: {month_move: delta}) %>
+<% end %></nav></div></header>
+<% if weekdays.empty? %><p>No library open days this month.</p><% else %>
+<div class="el-roster__calendar-scroll"><div class="el-roster__grid" data-columns="<%= weekdays.size %>">
+<% weekdays.each do |weekday| %><div class="el-roster__weekday"><%= weekday %></div><% end %>
+<% (@month.beginning_of_week(:monday)..@month.end_of_month.end_of_week(:monday)).each_slice(7) do |week| %>
+  <% cells = week.select { |date| weekdays.include?(date.strftime("%A")) } %>
+  <% next unless cells.any? { |date| date.month == @month.month } %>
+  <% offered = params[:swap].to_s %>
+  <% editing = cells.any? { |date| date.month == @month.month && date.iso8601 == offered.split("/").first } && @my_shifts.any? { |key, _| key == offered } && @roster.upcoming_shift?(offered) %>
+  <% split = editing && offered.end_with?("/Morning") %>
+  <% cells.each do |date| %>
+    <% if date.month == @month.month %><%= render "library_roster/day", date: date, endpoint: action_path, part: (split ? :morning : :whole), editing_swap: (editing && date.iso8601 == offered.split("/").first) %>
+    <% else %><div class="el-roster__day <%= 'morning-only' if split %>" aria-hidden="true"></div><% end %>
+  <% end %>
+  <% if editing %><%= render "library_roster/swap_form", key: offered, endpoint: action_path %><% end %>
+  <% if split %>
+    <% cells.each do |date| %>
+      <% if date.month == @month.month %><%= render "library_roster/day", date: date, endpoint: action_path, part: :afternoon %>
+      <% else %><div class="el-roster__day afternoon-only" aria-hidden="true"></div><% end %>
+    <% end %>
+  <% end %>
+<% end %>
+</div></div><% end %></section>

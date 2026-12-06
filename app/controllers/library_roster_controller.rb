@@ -11,26 +11,7 @@ class LibraryRosterController < ApplicationController
   before_action :authorize_roster
 
   def index
-    _, @roster = LibraryRosterStore.read(@members)
-    @members = @roster.members
-    @today = Time.find_zone!(SiteSetting.library_roster_timezone).today.iso8601
-    ids = @roster.sessions.values.flat_map { |s| s["seats"].filter_map { |seat| seat["user"] } }.uniq
-    @names = User.where(id: ids - @members.keys).pluck(:id, :username).to_h.transform_keys(&:to_s).merge(@members)
-    @my_shifts = @roster.sessions.select do |key, shift|
-      key.split("/").first >= @today && shift["seats"].any? { |seat| seat["user"] == @actor }
-    end.sort_by { |key, _| [key.split("/").first, key.end_with?("/Afternoon") ? 1 : 0] }
-    if @can_manage
-      @workload_columns = { "name" => "Librarian", "rostered" => "Total rostered", "upcoming" => "Upcoming" }
-      @sort = @workload_columns.key?(params[:sort]) ? params[:sort] : "rostered"
-      @ascending = params[:direction] == "asc" || (params[:direction].nil? && @sort == "name")
-      @workload_rows = @roster.workload.sort_by { |id, _| [@members.fetch(id).downcase, id.to_i] }
-      if @sort == "name"
-        @workload_rows.reverse! unless @ascending
-      else
-        @workload_rows.sort_by! { |id, row| [row.fetch(@sort.to_sym) * (@ascending ? 1 : -1), @members.fetch(id).downcase, id.to_i] }
-      end
-    end
-    render template: "library_roster/index", layout: "no_ember"
+    render_roster
   end
 
   def history
@@ -46,9 +27,9 @@ class LibraryRosterController < ApplicationController
         @preview = LibraryRosterImport.new(@csv, current, current.members, today)
         @preview.apply! if @preview.errors.empty?
       end
-      return redirect_to("#{Discourse.base_path}/library-roster#workload", status: :see_other) if @preview.errors.empty?
+      return redirect_to("#{Discourse.base_path}/library-roster?view=manage&tool=workload#workload", status: :see_other, notice: nil) if @preview.errors.empty? && (flash[:roster_status] = "#{@preview.added} new assignments · #{@preview.skipped} unchanged rows")
     end
-    render template: "library_roster/history", layout: "no_ember"
+    render_roster(view: "manage", tool: "import")
   end
 
   def update
@@ -63,20 +44,83 @@ class LibraryRosterController < ApplicationController
         roster.change(params[:operation], @actor, can_manage, params)
       end
     end
+    panel = {
+      "weekday_availability" => "weekdays", "preference" => "preferences", "partner_preference" => "preferences",
+      "notification_preferences" => "notifications", "review_dates" => "review", "pause" => "pause", "remove_pause" => "pause",
+    }[params[:operation]]
+    tool = case params[:operation]
+           when "add_guest", "link_guest", "guest_block", "guest_unblock" then "guests"
+           when "close_day", "reopen_day" then "closures"
+           when "assign_seat", "manual_schedule" then "assignments"
+           when "roster_days" then "days"
+    end
+    view = tool ? "manage" : params[:view].presence_in(%w[calendar availability shifts swaps manage])
+    query = { view: view, tool: tool || params[:tool].presence_in(%w[assignments]), panel: panel, month: valid_month(params[:month])&.strftime("%Y-%m") }.compact
     path = "#{Discourse.base_path}/library-roster"
-    path += "?panel=guests#guest-volunteers" if %w[add_guest link_guest guest_block guest_unblock].include?(params[:operation])
-    path += "?panel=preferences#shift-preferences" if %w[preference partner_preference].include?(params[:operation])
-    path += "?panel=notifications#roster-notifications" if params[:operation] == "notification_preferences"
-    path += "?panel=review#review-dates" if params[:operation] == "review_dates"
-    path += "?panel=closures#library-closures" if %w[close_day reopen_day].include?(params[:operation])
-    path += "?panel=scheduled#roster-table" if params[:operation] == "assign_seat"
+    path += "?#{query.to_query}" if query.any?
+    flash[:roster_status] = status_message_for(params[:operation])
     redirect_to path, status: :see_other
   rescue LibraryRoster::GuestLinkConflict => error
     flash[:guest_link_error] = error.message
     redirect_to "#{Discourse.base_path}/library-roster?panel=guests#guest-volunteers", status: :see_other
+  rescue Discourse::InvalidParameters => error
+    flash[:roster_status] = error.message.presence || "Could not save change."
+    redirect_back fallback_location: "#{Discourse.base_path}/library-roster", status: :see_other
   end
 
   private
+
+  def valid_month(value)
+    Date.iso8601("#{value}-01") if value.to_s.match?(/\A[0-9]{4}-(?:0[1-9]|1[0-2])\z/)
+  end
+
+  def render_roster(view: nil, tool: nil)
+    _, @roster = LibraryRosterStore.read(@members)
+    @members = @roster.members
+    @today = Time.find_zone!(SiteSetting.library_roster_timezone).today.iso8601
+    ids = @roster.sessions.values.flat_map { |s| s["seats"].filter_map { |seat| seat["user"] } }.uniq
+    @names = User.where(id: ids - @members.keys).pluck(:id, :username).to_h.transform_keys(&:to_s).merge(@members)
+    @my_shifts = @roster.sessions.select do |key, shift|
+      key.split("/").first >= @today && shift["seats"].any? { |seat| seat["user"] == @actor }
+    end.sort_by { |key, _| [key.split("/").first, key.end_with?("/Afternoon") ? 1 : 0] }
+    @views = { "calendar" => "Calendar" }
+    if @members.key?(@actor)
+      @views.merge!("availability" => "Availability", "shifts" => "My shifts", "swaps" => "Swaps")
+    end
+    @views["manage"] = "Manage roster" if @can_manage
+    @tools = { "generate" => "Generate shifts", "closures" => "Library closures", "workload" => "Workload",
+               "guests" => "Guest volunteers", "unavailable" => "Who’s unavailable", "reviews" => "Availability reviews" }
+    @tools["days"] = "Library open days" if current_user.admin?
+    @tools.merge!("import" => "Import history", "assignments" => "Edit assignments")
+    @tool = (tool || params[:tool]).presence_in(@tools.keys) || "generate"
+    legacy_tool = { "guests" => "guests", "closures" => "closures", "scheduled" => "assignments" }[params[:panel]]
+    @tool = legacy_tool if legacy_tool && @can_manage
+    @tool = "workload" if params[:sort] && !params[:tool] && @can_manage
+    @view = (view || params[:view] || ("manage" if legacy_tool || params[:sort])).presence_in(@views.keys) || "calendar"
+    @current_month = Date.iso8601(@today).beginning_of_month
+    @month = valid_month(params[:month]) || @current_month
+    @swap_count = @roster.swaps.values.count { |swap| swap["to"] == @actor }
+    @swap_count += @roster.offers.values.count do |offer|
+      offer["from"] != @actor && @my_shifts.any? { |key, _| @roster.swap_possible?(offer["from"], offer["offered"], @actor, key) }
+    end
+    if @can_manage && @view == "manage" && @tool == "generate"
+      published = @roster.published_through
+      @next_start = published ? Date.iso8601(published) + 1 : Date.iso8601(@today)
+      @next_start += 1 until @roster.days.empty? || @roster.days.include?(@next_start.strftime("%A"))
+    end
+    if @can_manage && @view == "manage" && @tool == "workload"
+      @workload_columns = { "name" => "Librarian", "rostered" => "Total rostered", "upcoming" => "Upcoming", "rate" => "% since first shift" }
+      @sort = @workload_columns.key?(params[:sort]) ? params[:sort] : "rostered"
+      @ascending = params[:direction] == "asc" || (params[:direction].nil? && @sort == "name")
+      @workload_rows = @roster.workload.sort_by { |id, _| [@members.fetch(id).downcase, id.to_i] }
+      if @sort == "name"
+        @workload_rows.reverse! unless @ascending
+      else
+        @workload_rows.sort_by! { |id, row| [row.fetch(@sort.to_sym) * (@ascending ? 1 : -1), @members.fetch(id).downcase, id.to_i] }
+      end
+    end
+    render template: "library_roster/index", layout: "no_ember"
+  end
 
   def schedule
     raise Discourse::InvalidAccess unless @can_manage
@@ -92,29 +136,64 @@ class LibraryRosterController < ApplicationController
         raise ActiveRecord::Rollback unless published
       end
       if published
+        flash[:roster_status] = "Shifts added to the roster."
         return redirect_to("#{Discourse.base_path}/library-roster?panel=scheduled#roster-table", status: :see_other)
       end
       @preview_changed = true
     end
 
-    render template: "library_roster/schedule", layout: "no_ember"
+    render_roster(view: "manage", tool: "generate")
   end
 
   def prepare_schedule(roster)
-    existing = roster.sessions.keys
-    roster.change("schedule", @actor, true, params)
-    assignments = (roster.sessions.keys - existing).to_h do |key|
+    @regenerate = params[:regenerate] == "1"
+    previous = roster.sessions.transform_values { |shift| shift["seats"].map { |seat| seat["user"] } } if @regenerate
+    scheduled = roster.change("schedule", @actor, true, params)
+    assignments = scheduled.to_h do |key|
       [key, roster.sessions.fetch(key)["seats"].map { |seat| seat["user"] }]
     end
     @proposed = assignments.transform_values { |ids| ids.map { |id| roster.members[id] } }
     dates = @proposed.keys.map { |key| key.split("/").first }.uniq
-    @generated_through = dates.max
+    @generated_from, @generated_through = dates.minmax
     @unchecked_librarians = roster.members.except(*roster.guests.keys).filter_map do |id, name|
       through = roster.preference(id)["through"].to_s
-      name if dates.any? { |day| day > through && !roster.paused?(id, day) }
-    end.sort_by(&:downcase)
-    payload = [params[:day], params[:weeks], assignments, @proposed, @unchecked_librarians]
+      [name, through] if dates.any? { |day| day > through && roster.available_on_date?(id, day) }
+    end.sort_by { |name, _| name.downcase }
+    payload = [params[:day], params[:weeks], @regenerate, previous&.slice(*scheduled), assignments, @proposed]
     @preview_token = Digest::SHA256.hexdigest(JSON.generate(payload))
+  end
+
+  def status_message_for(operation)
+    {
+      "add_guest" => "Guest added.",
+      "guest_block" => "Guest availability saved.",
+      "guest_unblock" => "Guest availability saved.",
+      "link_guest" => "Shifts and history linked.",
+      "offer_swap" => "Open offer posted.",
+      "propose_swap" => "Swap proposal sent.",
+      "withdraw_offer" => "Offer withdrawn.",
+      "claim_offer" => "Swap updated.",
+      "accept_swap" => "Swap accepted. Both shifts updated.",
+      "decline_swap" => "Swap declined.",
+      "cancel_swap" => "Proposal withdrawn.",
+      "pause" => "Time away saved.",
+      "remove_pause" => "Time away removed.",
+      "block" => "Marked unavailable.",
+      "unblock" => "Marked available.",
+      "cover" => "You volunteered for this shift.",
+      "volunteer" => "You volunteered for this shift.",
+      "withdraw_signup" => "Sign-up withdrawn.",
+      "notification_preferences" => "Notification preferences saved.",
+      "partner_preference" => "Shift partner saved.",
+      "weekday_availability" => "Usual availability saved.",
+      "preference" => "Shift preferences saved.",
+      "review_dates" => "Availability review saved.",
+      "assign_seat" => "Assignment saved.",
+      "manual_schedule" => "Shift scheduled.",
+      "close_day" => "Library closed.",
+      "reopen_day" => "Library reopened. Shifts are open for cover.",
+      "roster_days" => "Library open days saved.",
+    }[operation]
   end
 
   def roster_manager?(members)

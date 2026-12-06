@@ -1,19 +1,54 @@
-<% editable = @can_manage && @roster.upcoming_shift?(key) && !shift["closed"] %>
+<% upcoming = @roster.upcoming_shift?(key) && !shift["closed"] %>
+<% editable = @can_manage && upcoming %>
+<% weekday = Date.iso8601(day).strftime("%A") if editable %>
 <% shift["seats"].each_with_index do |seat, idx| %>
   <% if editable %>
+    <div class="el-roster__seat-row">
     <%= form_tag endpoint, class: "el-roster__seat-edit" do %>
       <%= hidden_field_tag :operation, "assign_seat" %>
       <%= hidden_field_tag :shift, key %>
       <%= hidden_field_tag :seat, idx %>
       <% other = shift["seats"].each_with_index.filter_map { |s, i| s["user"] if i != idx } %>
-      <% options = @members.reject { |id, _| other.include?(id) }.sort_by { |_, name| name.downcase }.map { |id, name| [name, id] } %>
-      <%= select_tag :user, options_for_select([["Coverage needed", ""], *options], seat["user"].to_s), aria: { label: "#{key.tr('/', ' ')} seat #{idx + 1}" } %>
+      <% options = @members.select { |id, _| !other.include?(id) && (id == seat["user"] || @roster.weekday_available?(id, weekday)) }.sort_by { |_, name| name.downcase }.map { |id, name| [name, id] } %>
+      <%= select_tag :user, options_for_select(options, seat["user"].to_s), prompt: (seat["user"].blank? ? "Unassigned" : nil), aria: { label: "#{key.tr('/', ' ')} seat #{idx + 1}" } %>
       <button>Save</button>
     <% end %>
+    <% if seat["user"].present? %>
+      <%= button_to "×", endpoint, form_class: "el-roster__seat-remove", params: { operation: "assign_seat", shift: key, seat: idx, user: "" }, title: "Remove #{@names[seat['user']]}", aria: { label: "Remove #{@names[seat['user']]} from #{key.tr('/', ' ')}" } %>
+    <% end %>
+    </div>
   <% else %>
     <div><%= @names[seat["user"]] || "Coverage needed" %></div>
   <% end %>
 <% end %>
-<% if @roster.upcoming_shift?(key) && !shift["closed"] && @roster.eligible?(@actor, key) && shift["seats"].any? { |s| !s["user"] } && @roster.compatible_pair?(shift["seats"].filter_map { |s| s["user"] } + [@actor]) && shift["seats"].none? { |s| s["user"] == @actor } %>
-  <%= button_to "Volunteer for this shift", endpoint, params: {operation: "cover", shift: key} %>
+<% if upcoming %>
+  <% assigned = shift["seats"].filter_map { |seat| seat["user"] } %>
+  <% if assigned.include?(@actor) && @members.key?(@actor) %>
+    <% offer_id = @roster.offers.find { |_, offer| offer.values_at("from", "offered") == [@actor, key] }&.first %>
+    <% if shift["advance_signup"] %>
+      <%= button_to "Withdraw sign-up", endpoint, form_class: "el-roster__shift-actions", params: { operation: "withdraw_signup", shift: key } %>
+    <% elsif offer_id %>
+      <%= button_to "Withdraw swap", endpoint, form_class: "el-roster__shift-actions", aria: { label: "Withdraw swap for #{key.tr('/', ' ')}" }, params: { operation: "withdraw_offer", id: offer_id } %>
+    <% else %>
+      <details class="el-roster__shift-actions">
+        <summary aria-label="Swap <%= key.tr('/', ' ') %>">Swap?</summary>
+        <%= form_tag endpoint do %>
+          <%= hidden_field_tag :operation, "offer_swap", id: nil %>
+          <%= hidden_field_tag :offered, key, id: nil %>
+          <fieldset>
+            <legend>Swap <%= key.tr("/", " ") %>?</legend>
+            <label><input type="radio" name="auto_accept" value="0" checked> Let me confirm the swap first</label>
+            <label><input type="radio" name="auto_accept" value="1"> Automatically accept a shift I’m available for</label>
+          </fieldset>
+          <button type="submit">Post swap offer</button>
+        <% end %>
+      </details>
+    <% end %>
+  <% elsif @roster.available_to_volunteer?(@actor, key) && shift["seats"].any? { |seat| !seat["user"] } && @roster.compatible_pair?(assigned + [@actor]) %>
+    <details class="el-roster__shift-actions">
+      <summary>Volunteer</summary>
+      <p><%= shift["advance_signup"] ? "You can withdraw until the roster is published." : "This roster is published. To change shifts later, request a swap." %></p>
+      <%= button_to "Confirm #{key.tr('/', ' ')}", endpoint, params: { operation: "cover", shift: key, advance: shift["advance_signup"] ? "1" : "0" } %>
+    </details>
+  <% end %>
 <% end %>

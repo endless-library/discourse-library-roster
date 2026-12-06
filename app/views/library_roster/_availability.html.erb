@@ -1,0 +1,124 @@
+<% pref = @roster.preference(@actor) %>
+  <section class="el-roster__card el-roster__availability" aria-label="Availability">
+
+  <% through = pref["through"].presence %>
+  <% needs_review = !@roster.paused?(@actor, @today) && (!through || through < @today) %>
+  <% today_date = Date.iso8601(@today) %>
+  <div id="review-dates" class="el-roster__review<%= " el-roster__review--needed" if needs_review %>">
+    <p class="el-roster__review-status">
+      <% if through && through >= @today %>
+        Availability reviewed through <strong class="el-roster__review-date"><%= Date.iso8601(through).strftime("%-d %B %Y") %></strong>
+      <% elsif through %>
+        <strong>Expired (<%= Date.iso8601(through).strftime("%-d %b %Y") %>)</strong>
+        <small>Mark unavailable dates below, then confirm ahead</small>
+      <% else %>
+        <strong>Availability not confirmed</strong>
+        <small>Mark unavailable dates below, then confirm ahead</small>
+      <% end %>
+    </p>
+    <fieldset class="el-roster__review-presets"><legend>Confirm availability from today</legend>
+    <div class="el-roster__review-actions">
+      <% [4, 8, 12].each do |weeks| %>
+        <% target = (today_date + weeks * 7).iso8601 %>
+        <%= button_to endpoint, params: { operation: "review_dates", through: target }, aria: { pressed: through == target } do %>
+          +<%= weeks %> weeks<span><%= Date.iso8601(target).strftime("%-d %b") %></span>
+        <% end %>
+      <% end %>
+    </div>
+    </fieldset>
+    <details class="el-roster__custom-review"><summary>Choose a different date</summary>
+    <%= form_tag endpoint, class: "el-roster__review-form" do %>
+      <%= hidden_field_tag :operation, "review_dates" %>
+      <%= date_field_tag :through, through, min: @today, required: true, aria: { label: "Custom availability review date" } %>
+      <button>Confirm date</button>
+    <% end %>
+    </details>
+  </div>
+  <% weekdays = Date::DAYNAMES.rotate(1) & @roster.days %>
+  <% available_days = weekdays.select { |day| @roster.weekday_available?(@actor, day) } %>
+  <details name="availability-setting" id="weekday-availability" <%= "open" if params[:panel] == "weekdays" %>>
+    <summary>Usual availability <small><%= available_days.map { |day| day.first(3) }.join(", ").presence || "No days selected" %></small></summary>
+    <fieldset class="el-roster__choices">
+      <legend>Days I can work</legend>
+      <% weekdays.each do |weekday| %>
+        <% available = available_days.include?(weekday) %>
+        <% last_day = available && available_days.size == 1 %>
+        <%= button_to weekday, endpoint, params: {operation: "weekday_availability", weekday: weekday, value: available ? "0" : "1"}, disabled: last_day, aria: {pressed: available} %>
+      <% end %>
+    </fieldset>
+    <p class="el-roster__preference-help">Choose the days you can regularly work. Keep at least one day selected; use Time away to step out of the rotation.</p>
+  </details>
+  <% day_choice = pref["preferred_day"].presence_in(available_days) %>
+  <% period_choice = pref["preferred_period"].presence %>
+  <% max_per_week = pref["max_shifts_per_week"].presence_in(%w[1 2 3]) %>
+  <% partner_name = @members.fetch(pref["partner_id"], "former librarian") %>
+  <% partner_summary = "#{pref["partner_mode"] == "only" ? "Only" : "Prefer"} with #{partner_name}" if pref["partner_mode"] %>
+  <details name="availability-setting" id="shift-preferences" <%= "open" if params[:panel] == "preferences" %>>
+    <summary>Shift preferences <small><%= [((day_choice || "No preferred day") if available_days.many?), period_choice || "Either shift", ("Max #{max_per_week}/wk" if max_per_week), partner_summary].compact.join(" · ") %></small></summary>
+    <% [["Preferred day", "preferred_day", available_days, day_choice, "No preference"], ["Shift", "preferred_period", %w[Morning Afternoon], period_choice, "Either shift"]].each do |label, field, options, current, any| %>
+      <% next if field == "preferred_day" && !options.many? %>
+      <fieldset class="el-roster__choices"><legend><%= label %></legend>
+        <% ([""] + options).each do |value| %>
+          <%= button_to(value.presence || any, endpoint, params: {operation: "preference", field: field, value: value}, aria: {pressed: current.to_s == value}) %>
+        <% end %>
+      </fieldset>
+    <% end %>
+    <fieldset class="el-roster__choices"><legend>Max shifts per week</legend>
+      <%= button_to("No limit", endpoint, params: {operation: "preference", field: "max_shifts_per_week", value: ""}, aria: {pressed: max_per_week.nil?}) %>
+      <% %w[1 2 3].each do |n| %>
+        <%= button_to(n, endpoint, params: {operation: "preference", field: "max_shifts_per_week", value: n}, aria: {pressed: max_per_week == n}) %>
+      <% end %>
+    </fieldset>
+    <% allow_consecutive = pref["consecutive_weekends"] == "allow" %>
+    <fieldset class="el-roster__choices"><legend>Consecutive weekends</legend>
+      <%= button_to("Avoid", endpoint, params: {operation: "preference", field: "consecutive_weekends", value: ""}, aria: {pressed: !allow_consecutive}) %>
+      <%= button_to("OK", endpoint, params: {operation: "preference", field: "consecutive_weekends", value: "allow"}, aria: {pressed: allow_consecutive}) %>
+    </fieldset>
+    <%= form_tag endpoint, data: { partner_form: true } do %>
+      <%= hidden_field_tag :operation, "partner_preference" %>
+      <fieldset class="el-roster__pairing"><legend>Shift partner</legend>
+        <% current_mode = pref["partner_mode"] || "none" %>
+        <div class="el-roster__mode-row">
+          <% [["none", "None"], ["prefer", "Prefer"], ["only", "Only"]].each do |val, label| %>
+            <label class="el-roster__radio-btn">
+              <%= radio_button_tag :partner_mode, val, current_mode == val %>
+              <span><%= label %></span>
+            </label>
+          <% end %>
+        </div>
+        <label data-partner-field <%= "hidden" if current_mode == "none" %>>Librarian <%= select_tag :partner_id, options_for_select(@members.except(@actor).sort_by(&:last).map { |id, name| [name, id] }, pref["partner_id"]), include_blank: "Choose a librarian", disabled: current_mode == "none", required: current_mode != "none" %></label>
+        <button data-partner-field <%= "hidden" if current_mode == "none" %>>Save pairing</button>
+      </fieldset>
+    <% end %>
+  </details>
+  <details name="availability-setting" id="roster-notifications" <%= "open" if params[:panel] == "notifications" %>>
+    <summary>Notifications</summary>
+    <div class="el-roster__notifications">
+      <% [["shift_reminders", "Message me a day before my shift"], ["swap_alerts", "Message me about swaps I can claim"]].each do |field, label| %>
+        <% enabled = pref[field] == true %>
+        <%= form_tag endpoint, data: {notification: true} do %>
+          <%= hidden_field_tag :operation, "notification_preferences", id: nil %>
+          <%= hidden_field_tag :field, field, id: nil %>
+          <%= hidden_field_tag :value, "0", id: nil %>
+          <label><%= check_box_tag :value, "1", enabled, id: "notify-#{field}" %> <%= label %></label>
+          <noscript><button>Save</button></noscript>
+        <% end %>
+      <% end %>
+    </div>
+  </details>
+  <% future_pauses = Array(pref["pauses"]).select { |_, last| last >= @today }.sort %>
+  <% time_away_summary = pref["out"] ? "Previous opt-out active" : @roster.paused?(@actor, @today) ? "Away now" : future_pauses.any? ? "Time away planned" : "In the rotation" %>
+  <details name="availability-setting" <%= "open" if params[:panel] == "pause" %>><summary>Time away <small><%= time_away_summary %></small></summary>
+    <% if pref["out"] %><p>Your previous opt-out is active. Choose dates to set your return.</p><% end %>
+    <% future_pauses.each do |first, last| %>
+      <%= button_to "Remove #{first} – #{last}", endpoint, params: {operation: "remove_pause", first: first, last: last} %>
+    <% end %>
+    <%= form_tag endpoint, data: { pause_form: true } do %>
+      <%= hidden_field_tag :operation, "pause" %>
+      <label>From <%= date_field_tag :first, nil, required: true, min: @today %></label>
+      <label>Through <%= date_field_tag :last, nil, required: true, min: @today %></label>
+      <p class="el-roster__preference-help">Both dates are included. Your bookings in this range open for cover.</p>
+      <button>Confirm time away</button>
+    <% end %>
+  </details>
+</section>

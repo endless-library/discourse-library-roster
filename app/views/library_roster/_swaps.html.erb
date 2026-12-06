@@ -1,20 +1,28 @@
-<% if @roster.offers.any? %>
+<% shift_label = ->(key) { day, period = key.split("/"); [Date.iso8601(day).strftime("%-d %B"), period || "All day"].join(" · ") } %>
+<% visible_offers = @roster.offers.filter_map do |id, offer|
+  owner, offered = offer.values_at("from", "offered")
+  matches = @my_shifts.select { |key, _| @roster.swap_possible?(owner, offered, @actor, key) }
+  [id, offer, matches] if owner == @actor || matches.any?
+end %>
+<% if visible_offers.empty? && @roster.swaps.values.none? { |swap| swap.values_at("from", "to").include?(@actor) } %><p>No swap requests or open offers for you.</p><% end %>
+<% if visible_offers.any? %>
 <section class="el-roster__card"><h2>Open swaps</h2>
-  <% @roster.offers.each do |id, offer| %>
+  <% visible_offers.each do |id, offer, matches| %>
     <% owner, offered = offer.values_at("from", "offered") %>
-    <h3 id="swap-<%= id %>"><%= offered.tr("/", " ") %> · <%= @names[owner] %></h3>
+    <div class="el-roster__swap-offer" id="swap-<%= id %>">
+    <span><%= owner == @actor ? "You offered" : "You’d work" %></span>
+    <h3><%= shift_label.call(offered) %><% unless owner == @actor %><small>Offered by <%= @names[owner] %></small><% end %></h3>
     <% if owner == @actor %>
-      <%= button_to "Withdraw offer", endpoint, params: { operation: "withdraw_offer", id: id } %>
+      <%= button_to "Withdraw swap", endpoint, params: { operation: "withdraw_offer", id: id } %>
     <% else %>
-      <% matches = @my_shifts.select { |k, _| @roster.swap_possible?(owner, offered, @actor, k) } %>
-      <% if matches.any? %>
         <%= form_tag endpoint do %>
           <%= hidden_field_tag :operation, "claim_offer" %><%= hidden_field_tag :id, id %>
-          <label>Your shift in return <%= select_tag :wanted, options_for_select(matches.map { |k, _| [k.tr("/", " "), k] }), id: "wanted-#{id}" %></label>
+          <label for="wanted-<%= id %>"><%= @names[owner] %> would work</label>
+          <%= select_tag :wanted, options_for_select(matches.map { |k, _| [shift_label.call(k), k] }), id: "wanted-#{id}", prompt: "Select date and time", required: true %>
           <button><%= offer["auto_accept"] == false ? "Request swap" : "Claim swap" %></button>
         <% end %>
-      <% else %><p>No matching shift to trade.</p><% end %>
     <% end %>
+    </div>
   <% end %>
 </section>
 <% end %>
@@ -23,8 +31,8 @@
   <% next unless [from, to].include?(@actor) %>
   <section class="el-roster__card">
     <h2><%= @actor == to ? "Swap request from #{@names[from]}" : "Swap proposed to #{@names[to]}" %></h2>
-    <p>Your shift · <%= (@actor == to ? wanted : offered).tr("/", " ") %></p>
-    <p>You would take · <%= (@actor == to ? offered : wanted).tr("/", " ") %></p>
+    <p>Your shift · <%= shift_label.call((@actor == to ? wanted : offered)) %></p>
+    <p>You would take · <%= shift_label.call((@actor == to ? offered : wanted)) %></p>
     <% if @actor == to %>
       <%= button_to "Accept swap", endpoint, params: { operation: "accept_swap", id: id } %>
       <%= button_to "Decline", endpoint, params: { operation: "decline_swap", id: id } %>

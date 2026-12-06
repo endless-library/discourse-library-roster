@@ -1,5 +1,4 @@
-<main class="el-roster">
-  <h1>Preview roster history</h1>
+  <h3>Preview roster history</h3>
   <% path = "#{Discourse.base_path}/library-roster" %>
   <% if @preview.errors.any? %>
     <p>Correct the CSV and preview it again.</p>
@@ -12,5 +11,3 @@
       <button>Import history</button>
     <% end %>
   <% end %>
-  <%= link_to "Back to roster", path %>
-</main>
