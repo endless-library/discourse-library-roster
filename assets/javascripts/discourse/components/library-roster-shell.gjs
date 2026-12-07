@@ -222,6 +222,9 @@ export default class LibraryRosterShell extends Component {
           "[data-notification] input[type=checkbox], [data-auto-submit]"
         )
       ) {
+        if (event.target.type === "file" && !event.target.files?.length) {
+          return;
+        }
         event.target.form?.requestSubmit();
       }
       if (event.target.matches("[data-partner-form] input[name=partner_mode]")) {

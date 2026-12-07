@@ -428,6 +428,7 @@ html:has(.el-roster) { scrollbar-gutter: stable; }
   }
 
   &__button-link {
+    box-sizing: border-box;
     display: inline-flex;
     align-items: center;
     min-height: 2.25rem;

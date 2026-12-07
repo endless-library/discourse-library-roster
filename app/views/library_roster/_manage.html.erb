@@ -97,7 +97,7 @@ end %>
   </div>
   <h3>Import past shifts</h3>
   <%= form_tag "#{endpoint}/history", multipart: true, class: "el-roster__import-form" do %>
-    <label>CSV file <input type="file" name="file" accept=".csv,text/csv" required></label>
+    <label>CSV file <input type="file" name="file" accept=".csv,text/csv" required data-auto-submit="1"></label>
     <button class="el-roster__primary-btn">Preview import</button>
   <% end %>
   <p class="el-roster__preference-help">Upload the weekend sheet with Saturday, Sunday and paired Sat Morning through Sun Afternoon columns, or one row per assignment:</p>
