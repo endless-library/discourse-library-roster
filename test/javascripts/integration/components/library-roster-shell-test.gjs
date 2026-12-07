@@ -1,3 +1,4 @@
+import { tracked } from "@glimmer/tracking";
 import { click, render, triggerEvent } from "@ember/test-helpers";
 import { module, test } from "qunit";
 import { setupRenderingTest } from "discourse/tests/helpers/component-test";
@@ -47,16 +48,28 @@ module(
         });
       });
 
-      const model = {
-        html: `<main class="el-roster">
-          <form action="/library-roster" method="post">
-            <input type="hidden" name="operation" value="block">
-            <button type="submit">Block day</button>
-          </form>
-        </main>`,
-      };
+      class State {
+        @tracked model = {
+          html: `<main class="el-roster">
+            <form action="/library-roster" method="post">
+              <input type="hidden" name="operation" value="block">
+              <button type="submit">Block day</button>
+            </form>
+          </main>`,
+        };
 
-      await render(<template><LibraryRosterShell @model={{model}} /></template>);
+        update = (data) => {
+          this.model = data;
+        };
+      }
+
+      const state = new State();
+
+      await render(
+        <template>
+          <LibraryRosterShell @model={{state.model}} @onUpdate={{state.update}} />
+        </template>
+      );
       await click("button[type='submit']");
 
       assert.dom(".el-roster__status").hasText("Saved");

@@ -1,4 +1,5 @@
 import Controller from "@ember/controller";
+import { action } from "@ember/object";
 
 export default class LibraryRosterController extends Controller {
   queryParams = ["view", "tool", "panel", "month", "sort", "direction"];
@@ -9,4 +10,9 @@ export default class LibraryRosterController extends Controller {
   month = null;
   sort = null;
   direction = null;
+
+  @action
+  updateModel(data) {
+    this.model = data;
+  }
 }

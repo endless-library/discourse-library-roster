@@ -15,19 +15,10 @@ const QUERY_PARAM_KEYS = ["view", "tool", "panel", "month", "sort", "direction"]
 
 export default class LibraryRosterShell extends Component {
   @service router;
-  @tracked overrideHtml = null;
-  @tracked lastModel = null;
   @tracked loading = false;
 
   pendingMonthPosition = null;
   pendingHash = null;
-
-  get html() {
-    if (this.args.model !== this.lastModel) {
-      return this.args.model?.html || "";
-    }
-    return this.overrideHtml ?? this.args.model?.html ?? "";
-  }
 
   toJsonPath(rawUrl) {
     const parsed = new URL(rawUrl, window.location.origin);
@@ -58,8 +49,7 @@ export default class LibraryRosterShell extends Component {
       this.pendingHash = parsed.hash || null;
       window.history.replaceState(window.history.state, "", data.url);
     }
-    this.lastModel = this.args.model;
-    this.overrideHtml = data?.html || "";
+    this.args.onUpdate?.(data);
   }
 
   restoreMonthScroll(container) {
@@ -321,7 +311,7 @@ export default class LibraryRosterShell extends Component {
       class="el-roster-shell"
       aria-busy={{this.loading}}
       {{this.bindInteractions}}
-      {{this.renderRoster this.html}}
+      {{this.renderRoster @model.html}}
     ></div>
   </template>
 }
