@@ -6,14 +6,21 @@ require "date"
 class LibraryRosterImport
   class Invalid < StandardError; end
 
-  attr_reader :added, :skipped, :errors
+  attr_reader :added, :skipped, :errors, :unknown_names
 
-  def initialize(text, roster, members, today)
+  def initialize(text, roster, members, today, name_map: {})
     @roster = roster
+    @members = members
     @names = members.keys.group_by { |id| members.fetch(id).downcase }
+    @name_map = name_map.to_h.each_with_object({}) do |(raw, id), mapped|
+      key = raw.to_s.strip.downcase
+      val = id.to_s
+      mapped[key] = val if !key.empty? && members.key?(val)
+    end
     @today = today
     @changes = {}
     @errors = []
+    @unknown_names = []
     @added = @skipped = 0
     raise Invalid, "Choose a UTF-8 CSV under 1 MB." unless text.valid_encoding? && text.bytesize <= 1_000_000
     rows = CSV.parse(text.delete_prefix("\uFEFF"), skip_blanks: true)
@@ -85,10 +92,18 @@ class LibraryRosterImport
     raise Invalid, "Use a past date in YYYY-MM-DD format." unless date.iso8601 == day && day < @today
     period = period.capitalize
     raise Invalid, "Shift must be Morning or Afternoon." if !LibraryRoster::PERIODS.include?(period)
-    matches = @names[username.downcase]
-    raise Invalid, "Unknown librarian username #{username.inspect}." unless matches
-    raise Invalid, "More than one volunteer uses #{username.inspect}. Link the guest to their account or use a distinct roster name." unless matches.one?
-    id = matches.first
+    mapped_id = @name_map[username.downcase]
+    if mapped_id
+      id = mapped_id
+    else
+      matches = @names[username.downcase]
+      unless matches
+        @unknown_names << username unless @unknown_names.any? { |n| n.casecmp?(username) }
+        raise Invalid, "Unknown librarian username #{username.inspect}."
+      end
+      raise Invalid, "More than one volunteer uses #{username.inspect}. Link the guest to their account or use a distinct roster name." unless matches.one?
+      id = matches.first
+    end
     key = "#{day}/#{period}"
     raise Invalid, "An all-day record already exists for #{day}." if @roster.sessions.key?(day)
     shift = @changes[key] ||= begin

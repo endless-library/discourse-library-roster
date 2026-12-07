@@ -1,13 +1,39 @@
   <h3>Preview roster history</h3>
   <% path = "#{Discourse.base_path}/library-roster" %>
+  <% if @preview.unknown_names.any? %>
+    <p>Match each unrecognized CSV name to a librarian account, then re-preview:</p>
+    <%= form_tag "#{path}/history", class: "el-roster__import-map" do %>
+      <%= hidden_field_tag :csv, @csv %>
+      <% (@name_map || {}).each do |raw_name, member_id| %>
+        <% next if @preview.unknown_names.any? { |n| n.casecmp?(raw_name) } %>
+        <%= hidden_field_tag "name_map[#{raw_name}]", member_id %>
+      <% end %>
+      <% @preview.unknown_names.each do |raw_name| %>
+        <label>
+          <strong><%= raw_name %></strong>
+          <select name="name_map[<%= raw_name %>]">
+            <option value="">Choose librarian…</option>
+            <%= options_for_select(@import_account_options || [], (@name_map || {})[raw_name]) %>
+          </select>
+        </label>
+      <% end %>
+      <button class="el-roster__primary-btn">Apply mapping &amp; preview</button>
+    <% end %>
+  <% end %>
+  <% other_errors = @preview.errors.reject { |m| m.include?("Unknown librarian username") } %>
   <% if @preview.errors.any? %>
-    <p>Correct the CSV and preview it again.</p>
-    <ul><% @preview.errors.first(30).each do |message| %><li><%= message %></li><% end %></ul>
+    <% if other_errors.any? %>
+      <p>Correct the CSV and preview it again.</p>
+      <ul><% other_errors.first(30).each do |message| %><li><%= message %></li><% end %></ul>
+    <% end %>
   <% else %>
     <p><%= @preview.added %> new assignments · <%= @preview.skipped %> unchanged rows</p>
     <%= form_tag "#{path}/history" do %>
       <%= hidden_field_tag :csv, @csv %>
+      <% (@name_map || {}).each do |raw_name, member_id| %>
+        <%= hidden_field_tag "name_map[#{raw_name}]", member_id %>
+      <% end %>
       <%= hidden_field_tag :commit_import, "yes" %>
-      <button>Import history</button>
+      <button class="el-roster__primary-btn">Import history</button>
     <% end %>
   <% end %>

@@ -43,16 +43,42 @@ class LibraryRosterController < ApplicationController
     raise Discourse::InvalidAccess unless @can_manage
     upload = params[:file]
     @csv = upload.respond_to?(:read) ? upload.read(1_000_001).to_s.force_encoding("UTF-8") : params[:csv].to_s
+    raw_map = params[:name_map]
+    @name_map =
+      if raw_map.respond_to?(:to_unsafe_h)
+        raw_map.to_unsafe_h
+      elsif raw_map.is_a?(Hash)
+        raw_map
+      else
+        {}
+      end.each_with_object({}) do |(k, v), h|
+        key = k.to_s.strip
+        val = v.to_s.strip
+        h[key] = val if key.present? && val.present?
+      end
     today = Time.find_zone!(SiteSetting.library_roster_timezone).today.iso8601
     roster = LibraryRosterStore.read(@members).last
-    @preview = LibraryRosterImport.new(@csv, roster, roster.members, today)
+    @preview = LibraryRosterImport.new(@csv, roster, roster.members, today, name_map: @name_map)
     if params[:commit_import] == "yes" && @preview.errors.empty?
       LibraryRosterStore.update do |current, members|
         raise Discourse::InvalidAccess unless roster_manager?(members)
-        @preview = LibraryRosterImport.new(@csv, current, current.members, today)
+        @preview = LibraryRosterImport.new(@csv, current, current.members, today, name_map: @name_map)
         @preview.apply! if @preview.errors.empty?
       end
       return roster_redirect("#{Discourse.base_path}/library-roster?view=manage&tool=workload#workload") if @preview.errors.empty? && (flash[:roster_status] = "#{@preview.added} new assignments · #{@preview.skipped} unchanged rows")
+    end
+    if @preview.unknown_names.any?
+      account_ids = roster.members.keys.reject { |id| roster.guests.key?(id) }
+      users = User.where(id: account_ids).pluck(:id, :username, :name)
+      emails = UserEmail.where(user_id: account_ids, primary: true).pluck(:user_id, :email).to_h
+      @import_account_options = users.map do |id, username, name|
+        email = emails[id]
+        hint = [("@#{username}" if username.present?), email].compact.join(" · ")
+        label = name.present? ? "#{name} (#{hint})" : hint
+        [label, id.to_s]
+      end
+      roster.guests.each { |id, guest_name| @import_account_options << ["#{guest_name} (guest)", id] }
+      @import_account_options.sort_by! { |label, _| label.downcase }
     end
     render_roster(view: "manage", tool: "import")
   end
