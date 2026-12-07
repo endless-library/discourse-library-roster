@@ -43,6 +43,52 @@ export default class LibraryRosterShell extends Component {
     this.router[method]("libraryRoster", { queryParams });
   }
 
+  applyOptimisticUpdate(form, submitter, formData) {
+    const operation = formData.get("operation");
+    const button = submitter || form.querySelector("button[type='submit'], button:not([type])");
+
+    if (
+      button?.hasAttribute("aria-pressed") &&
+      (operation === "preference" ||
+        operation === "weekday_availability" ||
+        operation === "review_dates")
+    ) {
+      const group = form.closest("fieldset, .el-roster__review-actions");
+      if (group && operation !== "weekday_availability") {
+        group
+          .querySelectorAll("button[aria-pressed='true']")
+          .forEach((other) => other.setAttribute("aria-pressed", "false"));
+        button.setAttribute("aria-pressed", "true");
+      } else {
+        const pressed = button.getAttribute("aria-pressed") === "true";
+        button.setAttribute("aria-pressed", String(!pressed));
+      }
+      return;
+    }
+
+    if (operation === "block" || operation === "unblock") {
+      if (button) {
+        button.textContent =
+          operation === "block"
+            ? button.textContent.replace(/^Block\b/, "Unblock")
+            : button.textContent.replace(/^Unblock\b/, "Block");
+      }
+      return;
+    }
+
+    if (operation === "volunteer" || operation === "cover" || operation === "withdraw_signup") {
+      const details = form.closest("details.el-roster__volunteer");
+      if (details) {
+        details.open = false;
+      }
+      if (button) {
+        button.textContent =
+          operation === "withdraw_signup" ? "Withdrawing…" : "Saving…";
+        button.disabled = true;
+      }
+    }
+  }
+
   applyPostResponse(data) {
     if (data?.url) {
       const parsed = new URL(data.url, window.location.origin);
@@ -199,6 +245,7 @@ export default class LibraryRosterShell extends Component {
         return;
       }
 
+      this.applyOptimisticUpdate(form, event.submitter, formData);
       this.loading = true;
       try {
         const data = await ajax(this.toJsonPath(actionUrl.href), {
@@ -210,6 +257,7 @@ export default class LibraryRosterShell extends Component {
         clearRosterCache();
         this.applyPostResponse(data);
       } catch (error) {
+        element.innerHTML = this.args.model?.html || "";
         popupAjaxError(error);
       } finally {
         this.loading = false;
