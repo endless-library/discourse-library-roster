@@ -58,6 +58,7 @@ html:has(.el-roster) { scrollbar-gutter: stable; }
     border-top: 1px solid var(--primary-low);
   }
   form { margin-block: .8rem; }
+  label { font-weight: 400; font-size: inherit; margin: 0; }
   input, select, textarea, button { font: inherit; max-width: 100%; }
   button, summary { cursor: pointer; }
   button {
@@ -297,6 +298,7 @@ html:has(.el-roster) { scrollbar-gutter: stable; }
     }
 
     span {
+      box-sizing: border-box;
       display: inline-flex;
       align-items: center;
       min-height: 2.25rem;
@@ -305,6 +307,7 @@ html:has(.el-roster) { scrollbar-gutter: stable; }
       border-radius: 2px;
       background: var(--secondary);
       color: var(--primary);
+      font-weight: 400;
     }
 
     input:checked + span {

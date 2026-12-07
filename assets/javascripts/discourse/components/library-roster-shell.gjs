@@ -16,9 +16,9 @@ const QUERY_PARAM_KEYS = ["view", "tool", "panel", "month", "sort", "direction"]
 export default class LibraryRosterShell extends Component {
   @service router;
   @tracked overrideHtml = null;
+  @tracked lastModel = null;
   @tracked loading = false;
 
-  lastModel = null;
   pendingMonthPosition = null;
   pendingHash = null;
 
