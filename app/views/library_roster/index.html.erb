@@ -1,7 +1,7 @@
 <% content_for :title, "Library roster" %>
 <% endpoint = "#{Discourse.base_path}/library-roster" %>
 <main class="el-roster" data-roster>
-<header class="el-roster__header"><h1>Library roster</h1><%= link_to "Library calendar", @calendar.relative_url %></header>
+<header class="el-roster__header"><h1>Library roster</h1></header>
 <nav class="el-roster__tabs" aria-label="Roster views">
   <% @views.each do |key, label| %>
     <a href="<%= endpoint %>?view=<%= key %>&amp;month=<%= @month.strftime("%Y-%m") %>" class="el-roster__tab-<%= key %>" aria-current="<%= @view == key ? "page" : "false" %>"<%= ' aria-label="Manage roster"'.html_safe if key == "manage" %>><% if key == "manage" %>Manage<span class="el-roster__wide-only"> roster</span><% else %><%= label %><% end %><% if key == "swaps" && @swap_count.positive? %> <sup><%= @swap_count %></sup><% end %></a>
