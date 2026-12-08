@@ -480,7 +480,8 @@ html:has(.el-roster) { scrollbar-gutter: stable; }
   &__calendar-bar h2 { margin: 0; }
   &__calendar-bar, &__month-nav, &__legend, &__calendar-bar nav, &__legend span { display: flex; align-items: center; }
   &__calendar-bar { justify-content: space-between; flex-wrap: wrap; gap: .5rem 1rem; margin-bottom: .5rem; }
-  &__month-nav { gap: .35rem; }
+  &__month-nav { gap: .5rem; flex: 1 1 auto; }
+  &__month-nav nav { margin-inline-start: auto; }
   &__legend { flex-wrap: wrap; gap: .25rem .85rem; font-size: .8rem; }
   &__legend span { gap: .4rem; }
   &__legend i { width: 1.45rem; height: .8rem; border: 1px solid var(--roster-rule); flex-shrink: 0; }
@@ -519,7 +520,7 @@ html:has(.el-roster) { scrollbar-gutter: stable; }
   &__slot > form { display: block; }
   &__slot > small.blocked-text, &__slot > a { display: inline-flex; align-items: center; min-height: 2.5rem; padding-inline: .45rem; font-size: .8rem; text-decoration: none; }
   &__slot > form button { min-height: 2.5rem; }
-  &__day &__slot .el-roster__slot-label { display: grid; grid-template-columns: 1.65rem minmax(0,1fr); width: 100%; align-items: center; align-content: center; box-sizing: border-box; min-height: 2.5rem; padding: .5rem .45rem; text-align: start; font-size: .9rem; line-height: 1.35; }
+  &__day &__slot .el-roster__slot-label { display: grid; grid-template-columns: 1.65rem minmax(0,1fr); width: 100%; align-items: baseline; align-content: center; box-sizing: border-box; min-height: 2.5rem; padding: .5rem .45rem; text-align: start; font-size: .9rem; line-height: 1.35; }
   &__slot-label strong, &__agenda-row > strong { font-size: .7rem; color: var(--primary-medium); }
   &__people { color: var(--primary); overflow-wrap: anywhere; }
   &__people:empty::before { content: "\00a0"; }

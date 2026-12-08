@@ -26,8 +26,7 @@ module LibraryRosterPersonalEvent
         uid = seat["user"]
         next unless uid
         member_name = members[uid]
-        next unless member_name
-        uid.start_with?("guest-") ? member_name : "@#{member_name}"
+        member_name if member_name
       end
       note = names.any? ? "\n\nOn shift: #{names.join(" and ")}" : ""
       "#{event_markup(day, period)}#{note}"

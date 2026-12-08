@@ -96,7 +96,7 @@ RSpec.describe "Library roster" do
     expect(sessions.size).to eq(4)
     morning = Post.find(sessions.fetch("#{saturday}/Morning").fetch("post"))
     expect(morning.topic_id).to eq(calendar.topic_id)
-    expect(morning.raw).to include("@#{librarian.username}", "[date=#{saturday}")
+    expect(morning.raw).to include(librarian.username, "[date=#{saturday}")
     expect {
       post "/library-roster", params: { operation: "close_day", day: saturday }
     }.not_to change { calendar.topic.posts.count }

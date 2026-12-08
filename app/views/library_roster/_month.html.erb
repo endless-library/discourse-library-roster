@@ -5,13 +5,14 @@
 <% weekdays = Date::DAYNAMES.rotate(1) & weekdays %>
 <section aria-label="Roster calendar" class="el-roster__month">
 <header class="el-roster__calendar-bar">
-<div class="el-roster__month-nav"><nav aria-label="Calendar months">
+<div class="el-roster__month-nav"><h2><%= @month.strftime("%B %Y") %></h2>
+<% if @month != @current_month %><%= link_to "This month", endpoint, class: "el-roster__this-month", data: { month_move: "current" } %><% end %>
+<nav aria-label="Calendar months">
 <% [-1, 1].each do |delta| %>
   <% target = (@month >> delta).strftime("%Y-%m") %>
   <%= link_to(delta.negative? ? "‹" : "›", "#{endpoint}?month=#{target}", aria: {label: delta.negative? ? "Previous month" : "Next month"}, data: {month_move: delta}) %>
 <% end %>
-</nav><h2><%= @month.strftime("%B %Y") %></h2>
-<% if @month != @current_month %><%= link_to "This month", endpoint, class: "el-roster__this-month", data: { month_move: "current" } %><% end %></div>
+</nav></div>
 <div class="el-roster__legend"><span><i class="blocked"></i>Unavailable</span><span><i class="usual"></i>Usually unavailable</span></div></header>
 <% if weekdays.empty? %><p>No library open days this month.</p><% else %>
 <div class="el-roster__calendar-scroll"><div class="el-roster__grid" data-columns="<%= weekdays.size %>">

@@ -61,7 +61,7 @@ module LibraryRosterStore
         id = seat["user"]
         next roster_snapshot.guests.fetch(id) if roster_snapshot.guests.key?(id)
         username = users_snapshot[id] || (id && User.where(id: id).pick(:username))
-        username ? "@#{username}" : "Coverage needed"
+        username || "Coverage needed"
       end
       label = session["closed"] ? "Library closed" : names.join(" and ")
       title = ["Library minding", period, label].compact.join(" · ")
