@@ -59,6 +59,7 @@ html:has(.el-roster) { scrollbar-gutter: stable; }
   }
   form { margin-block: .8rem; }
   label { font-weight: 400; font-size: inherit; margin: 0; }
+  label:has(> input[type="checkbox"]) { display: inline-flex; align-items: center; gap: .45rem; }
   input, select, textarea, button { font: inherit; max-width: 100%; margin: 0; }
   button, summary { cursor: pointer; }
   button {
