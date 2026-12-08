@@ -81,6 +81,16 @@ end %>
         <button name="operation" value="guest_unblock">Mark available</button>
       <% end %>
       <%= form_tag endpoint do %>
+        <%= hidden_field_tag :operation, "guest_preferences" %><%= hidden_field_tag :guest, guest %>
+        <% gpref = @roster.preference(guest) %>
+        <label>Active from <input type="date" name="guest_from" value="<%= gpref["guest_from"] %>"></label>
+        <label>Active through <input type="date" name="guest_through" value="<%= gpref["guest_through"] %>"></label>
+        <label>Preferred day <select name="day"><option value="">No preference</option><%= options_for_select(@roster.days, gpref["day"]) %></select></label>
+        <label>Shift <select name="period"><option value="">Either shift</option><%= options_for_select(LibraryRoster::PERIODS, gpref["period"]) %></select></label>
+        <label>Max shifts/week <select name="weekend"><option value="">No limit</option><%= options_for_select(%w[1 2 3], gpref["weekend"]&.to_s) %></select></label>
+        <button>Save preferences</button>
+      <% end %>
+      <%= form_tag endpoint do %>
         <%= hidden_field_tag :operation, "link_guest" %><%= hidden_field_tag :guest, guest %>
         <label>Shush librarian <select name="account" required><option value="">Choose account</option><%= options_for_select(@members.except(*@roster.guests.keys).sort_by(&:last).map { |id, username| [username, id] }) %></select></label>
         <button>Link shifts and history</button>

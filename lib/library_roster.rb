@@ -77,6 +77,8 @@ class LibraryRoster
 
   def paused?(id, day)
     pref = preference(id)
+    return true if pref["guest_from"].present? && day < pref["guest_from"]
+    return true if pref["guest_through"].present? && day > pref["guest_through"]
     pref["out"] || Array(pref["pauses"]).any? { |first, last| first <= day && day <= last }
   end
 
@@ -201,12 +203,36 @@ class LibraryRoster
       raise Discourse::InvalidParameters, "That name is already on the roster." if members.values.any? { |existing| existing.casecmp?(name) }
       id = "guest-#{SecureRandom.uuid}"
       members[id] = guests[id] = name
-    when "guest_block", "guest_unblock", "link_guest"
+    when "guest_block", "guest_unblock", "guest_preferences", "link_guest"
       raise Discourse::InvalidAccess unless can_manage
       guest = params[:guest]
       raise Discourse::InvalidParameters unless guests.key?(guest)
       if action == "link_guest"
         link_guest(guest, params[:account])
+      elsif action == "guest_preferences"
+        pref = preferences[guest] ||= preference(guest)
+        from = params[:guest_from].to_s.strip
+        through = params[:guest_through].to_s.strip
+        [from, through].each do |d|
+          next if d.empty?
+          parsed = Date.iso8601(d) rescue nil
+          raise Discourse::InvalidParameters, "Use YYYY-MM-DD dates for the guesting window." unless parsed && parsed.iso8601 == d
+        end
+        if !from.empty? && !through.empty? && from > through
+          raise Discourse::InvalidParameters, "Guesting end date must be on or after the start date."
+        end
+        from.empty? ? pref.delete("guest_from") : pref["guest_from"] = from
+        through.empty? ? pref.delete("guest_through") : pref["guest_through"] = through
+        day = params[:day].to_s
+        day.empty? ? pref.delete("day") : pref["day"] = day if day.empty? || days.include?(day)
+        period = params[:period].to_s
+        period.empty? ? pref.delete("period") : pref["period"] = period if period.empty? || PERIODS.include?(period)
+        weekend = params[:weekend].to_s
+        if weekend.empty?
+          pref.delete("weekend")
+        elsif %w[1 2 3].include?(weekend)
+          pref["weekend"] = weekend.to_i
+        end
       else
         change(action.delete_prefix("guest_"), guest, false, params)
       end
@@ -518,6 +544,9 @@ class LibraryRoster
     if prefs = preferences.delete(guest)
       account_pref = preferences[account] ||= preference(account)
       account_pref["away"] |= prefs.fetch("away", [])
+      %w[day period weekend consecutive].each do |key|
+        account_pref[key] = prefs[key] if prefs[key].present? && account_pref[key].blank?
+      end
     end
     preferences.each do |id, pref|
       next unless pref["partner_id"] == guest

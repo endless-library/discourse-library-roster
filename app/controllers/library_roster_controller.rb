@@ -138,7 +138,7 @@ class LibraryRosterController < ApplicationController
       "notification_preferences" => "notifications", "review_dates" => "review", "pause" => "pause", "remove_pause" => "pause",
     }[params[:operation]]
     tool = case params[:operation]
-           when "add_guest", "link_guest", "guest_block", "guest_unblock" then "guests"
+           when "add_guest", "link_guest", "guest_block", "guest_unblock", "guest_preferences" then "guests"
            when "close_day", "reopen_day" then "closures"
            when "assign_seat", "manual_schedule" then "assignments"
            when "roster_days" then "days"
@@ -293,6 +293,7 @@ class LibraryRosterController < ApplicationController
       "add_guest" => "Guest added.",
       "guest_block" => "Guest availability saved.",
       "guest_unblock" => "Guest availability saved.",
+      "guest_preferences" => "Guest preferences saved.",
       "link_guest" => "Shifts and history linked.",
       "offer_swap" => "Open offer posted.",
       "propose_swap" => "Swap proposal sent.",
