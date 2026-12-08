@@ -15,7 +15,9 @@ class LibraryRosterImport
     @name_map = name_map.to_h.each_with_object({}) do |(raw, id), mapped|
       key = raw.to_s.strip.downcase
       val = id.to_s
-      mapped[key] = val if !key.empty? && members.key?(val)
+      if !key.empty? && (members.key?(val) || val == "__create_guest__")
+        mapped[key] = val == "__create_guest__" ? "guest-preview:#{key}" : val
+      end
     end
     @today = today
     @changes = {}

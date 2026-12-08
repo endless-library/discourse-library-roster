@@ -14,6 +14,7 @@
           <strong><%= raw_name %></strong>
           <select name="name_map[<%= raw_name %>]">
             <option value="">Choose librarian…</option>
+            <option value="__create_guest__"<%= ' selected' if selected == "__create_guest__" %>>Create as guest ("<%= raw_name %>")</option>
             <%= options_for_select(@import_account_options || [], selected) %>
           </select>
         </label>

@@ -62,7 +62,19 @@ class LibraryRosterController < ApplicationController
     if params[:commit_import] == "yes" && @preview.errors.empty?
       LibraryRosterStore.update do |current, members|
         raise Discourse::InvalidAccess unless roster_manager?(members)
-        @preview = LibraryRosterImport.new(@csv, current, current.members, today, name_map: @name_map)
+        commit_map = @name_map.each_with_object({}) do |(raw_name, val), resolved|
+          if val == "__create_guest__"
+            existing_id = current.members.find { |_, existing| existing.casecmp?(raw_name) }&.first
+            unless existing_id
+              current.change("add_guest", @actor, true, { name: raw_name })
+              existing_id = current.members.find { |_, existing| existing.casecmp?(raw_name) }&.first
+            end
+            resolved[raw_name] = existing_id if existing_id
+          else
+            resolved[raw_name] = val
+          end
+        end
+        @preview = LibraryRosterImport.new(@csv, current, current.members, today, name_map: commit_map)
         @preview.apply! if @preview.errors.empty?
       end
       return roster_redirect("#{Discourse.base_path}/library-roster?view=manage&tool=workload#workload") if @preview.errors.empty? && (flash[:roster_status] = "#{@preview.added} new assignments · #{@preview.skipped} unchanged rows")

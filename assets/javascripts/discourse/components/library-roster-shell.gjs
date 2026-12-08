@@ -147,7 +147,7 @@ export default class LibraryRosterShell extends Component {
     const chosen = new Set(selects.map((s) => s.value).filter(Boolean));
     for (const select of selects) {
       for (const option of select.options) {
-        if (!option.value) {
+        if (!option.value || option.value === "__create_guest__") {
           continue;
         }
         const takenElsewhere =
