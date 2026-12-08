@@ -1,8 +1,29 @@
   <h3>Preview roster history</h3>
   <% path = "#{Discourse.base_path}/library-roster" %>
   <% all_names = (@preview.unknown_names + @preview.matched_names.keys.sort_by(&:downcase)).uniq { |n| n.downcase } %>
+  <% if @preview.errors.empty? %>
+    <p><strong>Ready to import:</strong> <%= @preview.added %> new assignments · <%= @preview.skipped %> unchanged rows</p>
+    <%= form_tag "#{path}/history" do %>
+      <%= hidden_field_tag :csv, @csv %>
+      <% (@name_map || {}).each do |raw_name, member_id| %>
+        <%= hidden_field_tag "name_map[#{raw_name}]", member_id %>
+      <% end %>
+      <%= hidden_field_tag :commit_import, "yes" %>
+      <button class="el-roster__primary-btn">Import history</button>
+    <% end %>
+  <% end %>
+  <% other_errors = @preview.errors.reject { |m| m.include?("Unknown librarian username") } %>
+  <% if other_errors.any? %>
+    <p>Correct the CSV and preview it again.</p>
+    <ul><% other_errors.first(30).each do |message| %><li><%= message %></li><% end %></ul>
+  <% end %>
   <% if all_names.any? %>
-    <p><%= @preview.unknown_names.any? ? "Match each CSV name to a librarian account, then re-preview:" : "Review matched names or adjust any mapping before importing:" %></p>
+    <% if @preview.errors.empty? %>
+      <details>
+        <summary>Review or adjust name mappings (<%= all_names.size %>)</summary>
+    <% else %>
+      <p>Match each CSV name to a librarian account, then re-preview:</p>
+    <% end %>
     <%= form_tag "#{path}/history", class: "el-roster__import-map" do %>
       <%= hidden_field_tag :csv, @csv %>
       <% all_names.each do |raw_name| %>
@@ -19,21 +40,7 @@
       <% end %>
       <button class="el-roster__primary-btn">Apply mapping &amp; preview</button>
     <% end %>
-  <% end %>
-  <% other_errors = @preview.errors.reject { |m| m.include?("Unknown librarian username") } %>
-  <% if @preview.errors.any? %>
-    <% if other_errors.any? %>
-      <p>Correct the CSV and preview it again.</p>
-      <ul><% other_errors.first(30).each do |message| %><li><%= message %></li><% end %></ul>
-    <% end %>
-  <% else %>
-    <p><%= @preview.added %> new assignments · <%= @preview.skipped %> unchanged rows</p>
-    <%= form_tag "#{path}/history" do %>
-      <%= hidden_field_tag :csv, @csv %>
-      <% (@name_map || {}).each do |raw_name, member_id| %>
-        <%= hidden_field_tag "name_map[#{raw_name}]", member_id %>
-      <% end %>
-      <%= hidden_field_tag :commit_import, "yes" %>
-      <button class="el-roster__primary-btn">Import history</button>
+    <% if @preview.errors.empty? %>
+      </details>
     <% end %>
   <% end %>
