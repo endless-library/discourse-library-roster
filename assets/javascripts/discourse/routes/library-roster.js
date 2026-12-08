@@ -9,6 +9,7 @@ export default class LibraryRosterRoute extends DiscourseRoute {
     month: { refreshModel: true },
     sort: { refreshModel: true },
     direction: { refreshModel: true },
+    swap: { refreshModel: true },
   };
 
   titleToken() {

@@ -11,7 +11,15 @@ import {
   prefetchRoster,
 } from "../lib/library-roster-cache";
 
-const QUERY_PARAM_KEYS = ["view", "tool", "panel", "month", "sort", "direction"];
+const QUERY_PARAM_KEYS = [
+  "view",
+  "tool",
+  "panel",
+  "month",
+  "sort",
+  "direction",
+  "swap",
+];
 
 export default class LibraryRosterShell extends Component {
   @service router;

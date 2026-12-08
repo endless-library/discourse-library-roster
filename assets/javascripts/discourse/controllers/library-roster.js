@@ -3,7 +3,7 @@ import { action } from "@ember/object";
 import { tracked } from "@glimmer/tracking";
 
 export default class LibraryRosterController extends Controller {
-  queryParams = ["view", "tool", "panel", "month", "sort", "direction"];
+  queryParams = ["view", "tool", "panel", "month", "sort", "direction", "swap"];
 
   @tracked model;
   view = null;
@@ -12,6 +12,7 @@ export default class LibraryRosterController extends Controller {
   month = null;
   sort = null;
   direction = null;
+  swap = null;
 
   @action
   updateModel(data) {
