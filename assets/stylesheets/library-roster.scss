@@ -646,19 +646,25 @@ html:has(.el-roster) { scrollbar-gutter: stable; }
 .el-roster__tool input[type="file"]::file-selector-button:hover {
   background: var(--primary-very-low);
 }
-.el-roster__import-map {
+.el-roster form.el-roster__import-map {
   display: grid;
+  grid-template-columns: 1fr;
   gap: .5rem;
-  max-width: 34rem;
+  max-width: 44rem;
+  width: 100%;
   margin-block: .75rem 1.25rem;
 }
-.el-roster__import-map label {
+.el-roster form.el-roster__import-map label {
   display: grid;
   grid-template-columns: minmax(7rem, 10rem) minmax(0, 1fr);
   align-items: center;
   gap: .75rem;
+  width: 100%;
 }
-.el-roster__import-map button {
+.el-roster form.el-roster__import-map select {
+  width: 100%;
+}
+.el-roster form.el-roster__import-map button {
   justify-self: start;
-  margin-top: .25rem;
+  margin-top: .5rem;
 }
