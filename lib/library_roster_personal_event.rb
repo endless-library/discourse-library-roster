@@ -2,6 +2,43 @@
 
 # Keep the event topic stable when a swap changes its invitees.
 module LibraryRosterPersonalEvent
+  CUSTOM_FIELD = "library_roster_personal_event"
+
+  module FinderExtension
+    def search(user, params = {})
+      events = super
+      return events if params[:attending_user].present? || params["attending_user"].present?
+
+      if user
+        going = DiscourseEvents::Events::Invitee.statuses[:going]
+        events.where(
+          "NOT EXISTS (" \
+            "SELECT 1 FROM post_custom_fields pcf " \
+            "WHERE pcf.post_id = discourse_post_event_events.id " \
+            "AND pcf.name = :field" \
+          ") OR EXISTS (" \
+            "SELECT 1 FROM discourse_post_event_invitees dpei " \
+            "WHERE dpei.post_id = discourse_post_event_events.id " \
+            "AND dpei.user_id = :user_id " \
+            "AND dpei.status = :going" \
+          ")",
+          field: CUSTOM_FIELD,
+          user_id: user.id,
+          going: going,
+        )
+      else
+        events.where(
+          "NOT EXISTS (" \
+            "SELECT 1 FROM post_custom_fields pcf " \
+            "WHERE pcf.post_id = discourse_post_event_events.id " \
+            "AND pcf.name = :field" \
+          ")",
+          field: CUSTOM_FIELD,
+        )
+      end
+    end
+  end
+
   def self.sync!(session, day, period, calendar, members)
     assigned = session["seats"].filter_map { |seat| seat["user"] if members.key?(seat["user"]) }
     assigned = [] if session["closed"]
@@ -32,12 +69,14 @@ module LibraryRosterPersonalEvent
       "#{event_markup(day, period)}#{note}"
     end
     if post
+      post.topic.update_columns(visible: true) unless post.topic.visible?
       post.revise(Discourse.system_user, { raw: raw }, bypass_bump: true) unless post.raw == raw
     else
       post = PostCreator.create!(Discourse.system_user, category: calendar.category_id, title: title,
                                                         raw: raw, skip_validations: true, no_bump: true)
       session["event_post"] = post.id
     end
+    mark_personal_event!(post)
 
     event = DiscourseEvents::Events::Event.find_by(id: post.id)
     if assigned.empty?
@@ -46,6 +85,39 @@ module LibraryRosterPersonalEvent
     end
     raise Discourse::InvalidParameters, "The roster event could not be created." unless event
     sync_invitees!(event, assigned.map(&:to_i))
+  end
+
+  def self.mark_personal_event!(post)
+    return if post.custom_fields[CUSTOM_FIELD] == "true"
+
+    post.custom_fields[CUSTOM_FIELD] = "true"
+    post.save_custom_fields
+  end
+
+  def self.repair_existing!
+    state = PluginStore.get(LibraryRosterStore::KEY, "state")
+    return unless state.is_a?(Hash)
+
+    sessions = state["sessions"]
+    return unless sessions.is_a?(Hash)
+
+    post_ids = sessions.values.filter_map { |session| session["event_post"] }.uniq
+    return if post_ids.empty?
+
+    posts = Post.where(id: post_ids).pluck(:id, :topic_id)
+    return if posts.empty?
+
+    existing_post_ids = posts.map(&:first)
+    topic_ids = posts.map(&:last).uniq
+
+    Topic.where(id: topic_ids, visible: false).update_all(visible: true)
+
+    tagged_ids = PostCustomField.where(post_id: existing_post_ids, name: CUSTOM_FIELD).pluck(:post_id)
+    (existing_post_ids - tagged_ids).each do |post_id|
+      PostCustomField.find_or_create_by!(post_id: post_id, name: CUSTOM_FIELD) do |field|
+        field.value = "true"
+      end
+    end
   end
 
   def self.sync_invitees!(event, assigned)
