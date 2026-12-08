@@ -126,7 +126,7 @@ html:has(.el-roster) { scrollbar-gutter: stable; }
   font-variant-numeric: tabular-nums;
 }
 
-.el-roster__checked-need { color: var(--tertiary); font-weight: 600; }
+.el-roster__checked-need { color: var(--danger-high); font-weight: 600; }
 .el-roster__checked-muted { color: var(--primary-medium); }
 
 .el-roster__closures {
@@ -187,7 +187,7 @@ html:has(.el-roster) { scrollbar-gutter: stable; }
         small { display: block; margin-top: .15rem; color: var(--primary-medium); }
       }
 
-      &--needed .el-roster__review-status strong { color: var(--tertiary); }
+      &--needed .el-roster__review-status strong { color: var(--danger-high); }
 
       &-actions {
         display: grid;
@@ -567,19 +567,26 @@ html:has(.el-roster) { scrollbar-gutter: stable; }
   }
   &__grid &__swap-editor { border-inline-end: 1px solid var(--roster-rule); }
   &__direct-swap {
-    padding-top: .6rem;
+    padding-top: .75rem;
     border-top: 1px solid var(--roster-rule);
     summary {
       list-style: none;
+      box-sizing: border-box;
       display: inline-flex;
       align-items: center;
       gap: .4rem;
-      font-size: .85rem;
+      min-height: 2.25rem;
+      padding: .4rem .75rem;
+      border: 1px solid var(--primary-low-mid);
+      border-radius: 2px;
+      background: var(--secondary);
+      font-size: .95rem;
       font-weight: 500;
-      color: var(--primary-high);
+      color: var(--primary);
       width: fit-content;
       &::-webkit-details-marker { display: none; }
       &::before { content: "+"; color: var(--tertiary); font-weight: 600; width: .75rem; }
+      &:hover { background: var(--primary-very-low); }
     }
     &[open] summary::before { content: "−"; }
     form.el-roster__direct-swap-form { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-top: .5rem; }
@@ -671,4 +678,81 @@ html:has(.el-roster) { scrollbar-gutter: stable; }
 .el-roster form.el-roster__import-map button {
   justify-self: start;
   margin-top: .5rem;
+}
+.el-roster__native-select-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+.el-roster__combobox {
+  position: relative;
+  width: 100%;
+  min-width: 14rem;
+  max-width: 22rem;
+}
+.el-roster__import-map .el-roster__combobox {
+  max-width: none;
+}
+.el-roster__tabs sup {
+  line-height: 0;
+  vertical-align: super;
+  font-size: .72em;
+  font-variant-numeric: tabular-nums;
+}
+.el-roster button.el-roster__combobox-trigger {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem;
+  text-align: start;
+  background: var(--secondary);
+  color: var(--primary);
+  border: 1px solid var(--primary-low-mid);
+  &::after {
+    content: "▾";
+    flex: none;
+    color: var(--primary-medium);
+  }
+}
+.el-roster__combobox-panel {
+  position: absolute;
+  inset-inline: 0;
+  top: calc(100% + 2px);
+  z-index: 30;
+  background: var(--secondary);
+  border: 1px solid var(--primary-low-mid);
+  border-radius: 2px;
+  box-shadow: 0 4px 14px rgb(0 0 0 / 12%);
+  padding: .35rem;
+  display: grid;
+  gap: .3rem;
+}
+.el-roster__combobox-panel[hidden] {
+  display: none;
+}
+.el-roster input.el-roster__combobox-search {
+  width: 100%;
+  min-height: 2rem;
+  padding: .25rem .5rem;
+  font-size: .875rem;
+}
+.el-roster__combobox-list {
+  max-height: 14rem;
+  overflow-y: auto;
+  display: grid;
+}
+.el-roster button.el-roster__combobox-option {
+  width: 100%;
+  border: 0;
+  min-height: 2rem;
+  padding: .35rem .5rem;
+  text-align: start;
+  background: transparent;
+  color: var(--primary);
+  font-size: .875rem;
+  &:hover { background: var(--primary-very-low); }
+  &[aria-selected="true"] { font-weight: 600; color: var(--tertiary); }
 }

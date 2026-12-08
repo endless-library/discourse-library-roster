@@ -105,6 +105,7 @@ export default class LibraryRosterShell extends Component {
     }
     if (element && typeof data?.html === "string") {
       element.innerHTML = data.html;
+      this.enhanceFilterableSelects(element);
       this.syncImportMapSelects(element);
       if (!this.restoreMonthScroll(element)) {
         this.scrollToPendingHash();
@@ -153,6 +154,111 @@ export default class LibraryRosterShell extends Component {
     }
   }
 
+  enhanceFilterableSelects(container) {
+    container.querySelectorAll("select").forEach((select) => {
+      if (select.dataset.filterEnhanced || select.options.length < 6) {
+        return;
+      }
+      select.dataset.filterEnhanced = "1";
+      select.classList.add("el-roster__native-select-hidden");
+
+      const root = document.createElement("div");
+      root.className = "el-roster__combobox";
+
+      const trigger = document.createElement("button");
+      trigger.type = "button";
+      trigger.className = "el-roster__combobox-trigger";
+      trigger.setAttribute("aria-expanded", "false");
+
+      const panel = document.createElement("div");
+      panel.className = "el-roster__combobox-panel";
+      panel.hidden = true;
+
+      const input = document.createElement("input");
+      input.type = "search";
+      input.className = "el-roster__combobox-search";
+      input.placeholder = "Search…";
+      input.setAttribute("aria-label", "Filter options");
+
+      const list = document.createElement("div");
+      list.className = "el-roster__combobox-list";
+      list.setAttribute("role", "listbox");
+
+      const updateTrigger = () => {
+        const selected = select.options[select.selectedIndex];
+        trigger.textContent = selected ? selected.textContent : "Choose…";
+      };
+
+      const renderOptions = () => {
+        const q = input.value.trim().toLowerCase();
+        list.innerHTML = "";
+        for (const opt of select.options) {
+          if (!opt.value && select.required) {
+            continue;
+          }
+          if (opt.dataset.takenElsewhere === "1" && !opt.selected) {
+            continue;
+          }
+          if (q && !opt.textContent.toLowerCase().includes(q)) {
+            continue;
+          }
+          const item = document.createElement("button");
+          item.type = "button";
+          item.className = "el-roster__combobox-option";
+          item.setAttribute("role", "option");
+          item.setAttribute("aria-selected", String(opt.selected));
+          item.textContent = opt.textContent;
+          item.addEventListener("click", () => {
+            select.value = opt.value;
+            select.dispatchEvent(new Event("change", { bubbles: true }));
+            updateTrigger();
+            close();
+          });
+          list.append(item);
+        }
+      };
+
+      const open = () => {
+        container
+          .querySelectorAll(".el-roster__combobox-panel:not([hidden])")
+          .forEach((p) => {
+            p.hidden = true;
+            p.previousElementSibling?.setAttribute("aria-expanded", "false");
+          });
+        input.value = "";
+        renderOptions();
+        panel.hidden = false;
+        trigger.setAttribute("aria-expanded", "true");
+        input.focus();
+      };
+
+      const close = () => {
+        panel.hidden = true;
+        trigger.setAttribute("aria-expanded", "false");
+      };
+
+      trigger.addEventListener("click", () => (panel.hidden ? open() : close()));
+      input.addEventListener("input", renderOptions);
+      root.addEventListener("keydown", (e) => {
+        if (e.key === "Escape" && !panel.hidden) {
+          e.stopPropagation();
+          close();
+          trigger.focus();
+        }
+      });
+      document.addEventListener("click", (e) => {
+        if (!panel.hidden && !root.contains(e.target)) {
+          close();
+        }
+      });
+
+      updateTrigger();
+      panel.append(input, list);
+      select.parentNode.insertBefore(root, select);
+      root.append(select, trigger, panel);
+    });
+  }
+
   syncImportMapSelects(container) {
     const form = container.querySelector(".el-roster__import-map");
     if (!form) {
@@ -167,6 +273,7 @@ export default class LibraryRosterShell extends Component {
         }
         const takenElsewhere =
           chosen.has(option.value) && select.value !== option.value;
+        option.dataset.takenElsewhere = takenElsewhere ? "1" : "0";
         option.hidden = takenElsewhere;
         option.disabled = takenElsewhere;
       }
@@ -175,6 +282,7 @@ export default class LibraryRosterShell extends Component {
 
   renderRoster = modifier((element, [html]) => {
     element.innerHTML = html || "";
+    this.enhanceFilterableSelects(element);
     this.syncImportMapSelects(element);
     if (!this.restoreMonthScroll(element)) {
       this.scrollToPendingHash();
