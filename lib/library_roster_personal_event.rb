@@ -22,7 +22,15 @@ module LibraryRosterPersonalEvent
     raw = if assigned.empty?
       session["closed"] ? "Library closed." : "See the library roster for current assignments."
     else
-      event_markup(day, period)
+      names = session["seats"].filter_map do |seat|
+        uid = seat["user"]
+        next unless uid
+        member_name = members[uid]
+        next unless member_name
+        uid.start_with?("guest-") ? member_name : "@#{member_name}"
+      end
+      note = names.any? ? "\n\nOn shift: #{names.join(" and ")}" : ""
+      "#{event_markup(day, period)}#{note}"
     end
     if post
       post.revise(Discourse.system_user, { raw: raw }, bypass_bump: true) unless post.raw == raw
