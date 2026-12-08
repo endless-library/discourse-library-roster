@@ -11,6 +11,32 @@
       <%= hidden_field_tag :commit_import, "yes" %>
       <button class="el-roster__primary-btn">Import history</button>
     <% end %>
+    <% if @preview.changes.any? %>
+      <div class="el-roster__scroll">
+        <table aria-label="Shifts to import">
+          <thead><tr><th>Date</th><th>Shift</th><th>Assigned</th></tr></thead>
+          <tbody>
+            <% @preview.changes.keys.sort_by { |k| [k.split("/").first, k.end_with?("/Afternoon") ? 1 : 0] }.each do |key| %>
+              <% day, period = key.split("/") %>
+              <% people = @preview.changes[key]["seats"].filter_map do |seat|
+                   uid = seat["user"]
+                   next unless uid
+                   if uid.start_with?("guest-preview:")
+                     "#{uid.delete_prefix("guest-preview:").capitalize} (new guest)"
+                   else
+                     @names[uid] || (@import_account_labels || {})[uid] || uid
+                   end
+                 end %>
+              <tr>
+                <td><%= day %><%= " (upcoming)" if day >= @today %></td>
+                <td><%= period %></td>
+                <td><%= people.join(", ") %></td>
+              </tr>
+            <% end %>
+          </tbody>
+        </table>
+      </div>
+    <% end %>
   <% end %>
   <% other_errors = @preview.errors.reject { |m| m.include?("Unknown librarian username") } %>
   <% if other_errors.any? %>

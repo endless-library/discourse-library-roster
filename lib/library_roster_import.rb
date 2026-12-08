@@ -6,7 +6,7 @@ require "date"
 class LibraryRosterImport
   class Invalid < StandardError; end
 
-  attr_reader :added, :skipped, :errors, :unknown_names, :matched_names
+  attr_reader :added, :skipped, :errors, :unknown_names, :matched_names, :changes
 
   def initialize(text, roster, members, today, name_map: {})
     @roster = roster
