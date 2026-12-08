@@ -1,15 +1,13 @@
   <h3>Preview roster history</h3>
   <% path = "#{Discourse.base_path}/library-roster" %>
-  <% if @preview.unknown_names.any? %>
-    <p>Match each unrecognized CSV name to a librarian account, then re-preview:</p>
+  <% all_names = (@preview.unknown_names + @preview.matched_names.keys.sort_by(&:downcase)).uniq { |n| n.downcase } %>
+  <% if all_names.any? %>
+    <p><%= @preview.unknown_names.any? ? "Match each CSV name to a librarian account, then re-preview:" : "Review matched names or adjust any mapping before importing:" %></p>
     <%= form_tag "#{path}/history", class: "el-roster__import-map" do %>
       <%= hidden_field_tag :csv, @csv %>
-      <% (@name_map || {}).each do |raw_name, member_id| %>
-        <% next if @preview.unknown_names.any? { |n| n.casecmp?(raw_name) } %>
-        <%= hidden_field_tag "name_map[#{raw_name}]", member_id %>
-      <% end %>
-      <% @preview.unknown_names.each do |raw_name| %>
-        <% selected = (@name_map || {})[raw_name].presence || (@import_guesses || {})[raw_name] %>
+      <% all_names.each do |raw_name| %>
+        <% matched_id = @preview.matched_names[raw_name] %>
+        <% selected = (@name_map || {})[raw_name].presence || (matched_id&.start_with?("guest-preview:") ? "__create_guest__" : matched_id) || (@import_guesses || {})[raw_name] %>
         <label>
           <strong><%= raw_name %></strong>
           <select name="name_map[<%= raw_name %>]">
@@ -21,22 +19,6 @@
       <% end %>
       <button class="el-roster__primary-btn">Apply mapping &amp; preview</button>
     <% end %>
-  <% end %>
-  <% if @preview.matched_names.any? %>
-    <h4>Matched names (<%= @preview.matched_names.size %>)</h4>
-    <div class="el-roster__scroll">
-      <table>
-        <thead><tr><th>CSV name</th><th>Librarian account</th></tr></thead>
-        <tbody>
-          <% @preview.matched_names.sort_by { |name, _| name.downcase }.each do |raw_name, member_id| %>
-            <tr>
-              <td><strong><%= raw_name %></strong></td>
-              <td><%= member_id.start_with?("guest-preview:") ? "New guest (\"#{raw_name}\")" : (@import_account_labels || {})[member_id] || member_id %></td>
-            </tr>
-          <% end %>
-        </tbody>
-      </table>
-    </div>
   <% end %>
   <% other_errors = @preview.errors.reject { |m| m.include?("Unknown librarian username") } %>
   <% if @preview.errors.any? %>
