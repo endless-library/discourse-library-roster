@@ -138,8 +138,29 @@ export default class LibraryRosterShell extends Component {
     }
   }
 
+  syncImportMapSelects(container) {
+    const form = container.querySelector(".el-roster__import-map");
+    if (!form) {
+      return;
+    }
+    const selects = [...form.querySelectorAll("select")];
+    const chosen = new Set(selects.map((s) => s.value).filter(Boolean));
+    for (const select of selects) {
+      for (const option of select.options) {
+        if (!option.value) {
+          continue;
+        }
+        const takenElsewhere =
+          chosen.has(option.value) && select.value !== option.value;
+        option.hidden = takenElsewhere;
+        option.disabled = takenElsewhere;
+      }
+    }
+  }
+
   renderRoster = modifier((element, [html]) => {
     element.innerHTML = html || "";
+    this.syncImportMapSelects(element);
     if (!this.restoreMonthScroll(element)) {
       this.scrollToPendingHash();
     }
@@ -295,6 +316,9 @@ export default class LibraryRosterShell extends Component {
         if (last) {
           last.min = event.target.value || event.target.min;
         }
+      }
+      if (event.target.matches(".el-roster__import-map select")) {
+        this.syncImportMapSelects(element);
       }
       const generateForm = event.target.closest(".el-roster__generate");
       if (generateForm) {

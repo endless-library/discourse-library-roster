@@ -79,6 +79,31 @@ class LibraryRosterController < ApplicationController
       end
       roster.guests.each { |id, guest_name| @import_account_options << ["#{guest_name} (guest)", id] }
       @import_account_options.sort_by! { |label, _| label.downcase }
+
+      @import_guesses = {}
+      used_guess_ids = @name_map.values.to_set
+      @preview.unknown_names.each do |raw_name|
+        next if @name_map.key?(raw_name)
+        needle = raw_name.downcase
+        candidates = users.select do |id, username, name|
+          next false if used_guess_ids.include?(id.to_s)
+          first_name = name.to_s.strip.split(/\s+/).first&.downcase
+          email_local = emails[id].to_s.split("@").first&.downcase
+          first_name == needle || username.to_s.downcase == needle || email_local == needle
+        end
+        if candidates.empty?
+          candidates = users.select do |id, username, name|
+            next false if used_guess_ids.include?(id.to_s)
+            email_local = emails[id].to_s.split("@").first.to_s.downcase
+            name.to_s.downcase.include?(needle) || username.to_s.downcase.include?(needle) || email_local.include?(needle)
+          end
+        end
+        if candidates.one?
+          guessed_id = candidates.first.first.to_s
+          @import_guesses[raw_name] = guessed_id
+          used_guess_ids << guessed_id
+        end
+      end
     end
     render_roster(view: "manage", tool: "import")
   end

@@ -9,11 +9,12 @@
         <%= hidden_field_tag "name_map[#{raw_name}]", member_id %>
       <% end %>
       <% @preview.unknown_names.each do |raw_name| %>
+        <% selected = (@name_map || {})[raw_name].presence || (@import_guesses || {})[raw_name] %>
         <label>
           <strong><%= raw_name %></strong>
           <select name="name_map[<%= raw_name %>]">
             <option value="">Choose librarian…</option>
-            <%= options_for_select(@import_account_options || [], (@name_map || {})[raw_name]) %>
+            <%= options_for_select(@import_account_options || [], selected) %>
           </select>
         </label>
       <% end %>
