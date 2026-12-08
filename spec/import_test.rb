@@ -47,7 +47,9 @@ class ImportTest < Minitest::Test
     assert_equal 3, preview(csv).skipped
   end
 
-  def test_future_dates_block_import
-    assert_match(/past date/, preview("date,shift,username\n2027-01-09,Morning,Elizabeth").errors.first)
+  def test_future_dates_import_cleanly
+    import = preview("date,shift,username\n2027-01-09,Morning,Elizabeth")
+    assert_empty import.errors
+    assert_equal 1, import.added
   end
 end

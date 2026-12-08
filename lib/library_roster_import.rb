@@ -91,7 +91,7 @@ class LibraryRosterImport
 
   def add_row(day, period, username)
     date = Date.iso8601(day)
-    raise Invalid, "Use a past date in YYYY-MM-DD format." unless date.iso8601 == day && day < @today
+    raise Invalid, "Use a valid date in YYYY-MM-DD format." unless date.iso8601 == day
     period = period.capitalize
     raise Invalid, "Shift must be Morning or Afternoon." if !LibraryRoster::PERIODS.include?(period)
     mapped_id = @name_map[username.downcase]
@@ -124,6 +124,6 @@ class LibraryRosterImport
       @added += 1
     end
   rescue Date::Error
-    raise Invalid, "Use a past date in YYYY-MM-DD format."
+    raise Invalid, "Use a valid date in YYYY-MM-DD format."
   end
 end

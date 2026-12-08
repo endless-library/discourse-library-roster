@@ -95,7 +95,7 @@ end %>
     <p>Download all rostered shifts as a CSV file.</p>
     <%= link_to "Export roster CSV", "#{endpoint}/export.csv", class: "el-roster__button-link" %>
   </div>
-  <h3>Import past shifts</h3>
+  <h3>Import shifts</h3>
   <%= form_tag "#{endpoint}/history", multipart: true, class: "el-roster__import-form" do %>
     <label>CSV file <input type="file" name="file" accept=".csv,text/csv" required data-auto-submit="1"></label>
     <button class="el-roster__primary-btn">Preview import</button>
