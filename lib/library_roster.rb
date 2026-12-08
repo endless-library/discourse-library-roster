@@ -236,6 +236,25 @@ class LibraryRoster
       else
         change(action.delete_prefix("guest_"), guest, false, params)
       end
+    when "member_preferences"
+      raise Discourse::InvalidAccess unless can_manage
+      member = params[:member].to_s
+      raise Discourse::InvalidParameters unless members.key?(member) && !guests.key?(member)
+      pref = preferences[member] ||= preference(member)
+      day = params[:day].to_s
+      day.empty? ? pref.delete("day") : pref["day"] = day if day.empty? || days.include?(day)
+      period = params[:period].to_s
+      period.empty? ? pref.delete("period") : pref["period"] = period if period.empty? || PERIODS.include?(period)
+      weekend = params[:weekend].to_s
+      if weekend.empty?
+        pref.delete("weekend")
+      elsif %w[1 2 3].include?(weekend)
+        pref["weekend"] = weekend.to_i
+      end
+      case params[:consecutive].to_s
+      when "avoid" then pref["consecutive"] = "avoid"
+      when "ok", "" then pref.delete("consecutive")
+      end
     when "offer_swap"
       offered = params[:offered]
       raise Discourse::InvalidParameters unless offerable?(actor, offered)

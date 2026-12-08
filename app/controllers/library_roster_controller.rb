@@ -141,6 +141,7 @@ class LibraryRosterController < ApplicationController
            when "add_guest", "link_guest", "guest_block", "guest_unblock", "guest_preferences" then "guests"
            when "close_day", "reopen_day" then "closures"
            when "assign_seat", "manual_schedule" then "assignments"
+           when "member_preferences" then "preferences"
            when "roster_days" then "days"
     end
     view = tool ? "manage" : params[:view].presence_in(%w[calendar availability shifts swaps manage])
@@ -177,6 +178,7 @@ class LibraryRosterController < ApplicationController
     @tools = {
       "generate" => "Generate shifts",
       "assignments" => "Edit assignments",
+      "preferences" => "Librarian preferences",
       "reviews" => "Availability reviews",
       "unavailable" => "Who’s unavailable",
       "workload" => "Workload",
@@ -313,6 +315,7 @@ class LibraryRosterController < ApplicationController
       "partner_preference" => "Shift partner saved.",
       "weekday_availability" => "Usual availability saved.",
       "preference" => "Shift preferences saved.",
+      "member_preferences" => "Librarian preferences saved.",
       "review_dates" => "Availability review saved.",
       "assign_seat" => "Assignment saved.",
       "manual_schedule" => "Shift scheduled.",
