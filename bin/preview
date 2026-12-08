@@ -149,9 +149,11 @@ class ViewContext
     @tools = {
       "generate" => "Generate shifts",
       "assignments" => "Edit assignments",
+      "preferences" => "Librarian preferences",
       "reviews" => "Availability reviews",
       "unavailable" => "Who’s unavailable",
       "workload" => "Workload",
+      "swap_history" => "Swap history",
       "closures" => "Library closures",
       "guests" => "Guest volunteers",
       "import" => "Import & export",
