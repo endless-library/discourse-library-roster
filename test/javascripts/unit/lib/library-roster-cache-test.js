@@ -1,3 +1,4 @@
+import { setupTest } from "ember-qunit";
 import { module, test } from "qunit";
 import pretender, { response } from "discourse/tests/helpers/create-pretender";
 import {
@@ -7,6 +8,8 @@ import {
 } from "discourse/plugins/discourse-library-roster/discourse/lib/library-roster-cache";
 
 module("Unit | Lib | library-roster-cache", function (hooks) {
+  setupTest(hooks);
+
   hooks.beforeEach(function () {
     clearRosterCache();
   });

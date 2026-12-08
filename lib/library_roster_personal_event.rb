@@ -29,7 +29,6 @@ module LibraryRosterPersonalEvent
     else
       post = PostCreator.create!(Discourse.system_user, category: calendar.category_id, title: title,
                                                         raw: raw, skip_validations: true, no_bump: true)
-      post.topic.update_columns(visible: false)
       session["event_post"] = post.id
     end
 

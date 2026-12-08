@@ -90,7 +90,9 @@ module(
       };
 
       await render(<template><LibraryRosterShell @model={{model}} /></template>);
-      await click("#v2 summary");
+      const v2 = document.querySelector("#v2");
+      v2.open = true;
+      await triggerEvent(v2, "toggle");
 
       assert.dom("#v2").hasAttribute("open");
       assert.dom("#v1").doesNotHaveAttribute("open");

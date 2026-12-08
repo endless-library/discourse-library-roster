@@ -382,7 +382,7 @@ RSpec.describe "Library roster" do
     post "/library-roster/history.json", params: { csv: "date,shift,username\n2020-01-04,Morning,#{librarian.username}\n", commit_import: "yes" }
     expect(response).to have_http_status(:see_other)
     expect(response.location).to include("/library-roster.json?view=manage&tool=workload")
-    get response.location
+    get URI.parse(response.location).request_uri
     expect(response).to have_http_status(:ok)
     expect(response.parsed_body["url"]).to end_with("#workload")
   end
