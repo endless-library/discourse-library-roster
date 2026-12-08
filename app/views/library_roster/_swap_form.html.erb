@@ -26,12 +26,12 @@ end %>
   <% end %>
   <% if direct_targets.any? %>
     <details class="el-roster__direct-swap">
-      <summary>Or propose a specific swap</summary>
+      <summary>Propose a direct swap</summary>
       <%= form_tag endpoint, class: "el-roster__direct-swap-form" do %>
         <%= hidden_field_tag :operation, "propose_swap" %><%= hidden_field_tag :offered, key %>
         <label class="el-roster__sr-only" for="direct-swap-target">Shift to swap with</label>
         <%= select_tag :target, options_for_select(direct_targets), id: "direct-swap-target", prompt: "Choose a shift and librarian", required: true %>
-        <button>Send proposal</button>
+        <button class="el-roster__swap-primary">Send proposal</button>
       <% end %>
     </details>
   <% end %>
