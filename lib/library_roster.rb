@@ -77,8 +77,8 @@ class LibraryRoster
 
   def paused?(id, day)
     pref = preference(id)
-    return true if pref["guest_from"].present? && day < pref["guest_from"]
-    return true if pref["guest_through"].present? && day > pref["guest_through"]
+    return true if pref["guest_from"] && !pref["guest_from"].empty? && day < pref["guest_from"]
+    return true if pref["guest_through"] && !pref["guest_through"].empty? && day > pref["guest_through"]
     pref["out"] || Array(pref["pauses"]).any? { |first, last| first <= day && day <= last }
   end
 
@@ -545,7 +545,9 @@ class LibraryRoster
       account_pref = preferences[account] ||= preference(account)
       account_pref["away"] |= prefs.fetch("away", [])
       %w[day period weekend consecutive].each do |key|
-        account_pref[key] = prefs[key] if prefs[key].present? && account_pref[key].blank?
+        has_guest_val = !prefs[key].nil? && !prefs[key].to_s.empty?
+        has_acct_val = !account_pref[key].nil? && !account_pref[key].to_s.empty?
+        account_pref[key] = prefs[key] if has_guest_val && !has_acct_val
       end
     end
     preferences.each do |id, pref|

@@ -63,4 +63,28 @@ class GuestTest < Minitest::Test
     end
     assert_empty LibraryRoster.new(state, accounts, day).guests
   end
+
+  def test_guest_preferences_window_and_transfer_on_link
+    state = {}
+    accounts = { "1" => "Alice" }
+    roster = LibraryRoster.new(state, accounts, "2026-12-01")
+    roster.change("add_guest", "1", true, name: "River")
+    guest = roster.guests.keys.first
+
+    roster.change("guest_preferences", "1", true,
+                  guest: guest, guest_from: "2026-12-10", guest_through: "2026-12-20",
+                  day: "Sunday", period: "Afternoon", weekend: "1")
+
+    assert roster.paused?(guest, "2026-12-09")
+    refute roster.paused?(guest, "2026-12-12")
+    assert roster.paused?(guest, "2026-12-21")
+
+    roster.change("link_guest", "1", true, guest: guest, account: "1")
+    pref = roster.preference("1")
+    assert_equal "Sunday", pref["day"]
+    assert_equal "Afternoon", pref["period"]
+    assert_equal 1, pref["weekend"]
+    assert_nil pref["guest_from"]
+    assert_nil pref["guest_through"]
+  end
 end
