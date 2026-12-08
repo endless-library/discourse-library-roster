@@ -22,6 +22,22 @@
       <button class="el-roster__primary-btn">Apply mapping &amp; preview</button>
     <% end %>
   <% end %>
+  <% if @preview.matched_names.any? %>
+    <h4>Matched names (<%= @preview.matched_names.size %>)</h4>
+    <div class="el-roster__scroll">
+      <table>
+        <thead><tr><th>CSV name</th><th>Librarian account</th></tr></thead>
+        <tbody>
+          <% @preview.matched_names.sort_by { |name, _| name.downcase }.each do |raw_name, member_id| %>
+            <tr>
+              <td><strong><%= raw_name %></strong></td>
+              <td><%= member_id.start_with?("guest-preview:") ? "New guest (\"#{raw_name}\")" : (@import_account_labels || {})[member_id] || member_id %></td>
+            </tr>
+          <% end %>
+        </tbody>
+      </table>
+    </div>
+  <% end %>
   <% other_errors = @preview.errors.reject { |m| m.include?("Unknown librarian username") } %>
   <% if @preview.errors.any? %>
     <% if other_errors.any? %>

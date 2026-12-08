@@ -79,7 +79,7 @@ class LibraryRosterController < ApplicationController
       end
       return roster_redirect("#{Discourse.base_path}/library-roster?view=manage&tool=workload#workload") if @preview.errors.empty? && (flash[:roster_status] = "#{@preview.added} new assignments · #{@preview.skipped} unchanged rows")
     end
-    if @preview.unknown_names.any?
+    if @preview.unknown_names.any? || @preview.matched_names.any?
       account_ids = roster.members.keys.reject { |id| roster.guests.key?(id) }
       users = User.where(id: account_ids).pluck(:id, :username, :name)
       emails = UserEmail.where(user_id: account_ids, primary: true).pluck(:user_id, :email).to_h
@@ -91,9 +91,10 @@ class LibraryRosterController < ApplicationController
       end
       roster.guests.each { |id, guest_name| @import_account_options << ["#{guest_name} (guest)", id] }
       @import_account_options.sort_by! { |label, _| label.downcase }
+      @import_account_labels = @import_account_options.to_h { |label, id| [id, label] }
 
       @import_guesses = {}
-      used_guess_ids = @name_map.values.to_set
+      used_guess_ids = (@name_map.values + @preview.matched_names.values).to_set
       @preview.unknown_names.each do |raw_name|
         next if @name_map.key?(raw_name)
         needle = raw_name.downcase

@@ -6,7 +6,7 @@ require "date"
 class LibraryRosterImport
   class Invalid < StandardError; end
 
-  attr_reader :added, :skipped, :errors, :unknown_names
+  attr_reader :added, :skipped, :errors, :unknown_names, :matched_names
 
   def initialize(text, roster, members, today, name_map: {})
     @roster = roster
@@ -23,6 +23,7 @@ class LibraryRosterImport
     @changes = {}
     @errors = []
     @unknown_names = []
+    @matched_names = {}
     @added = @skipped = 0
     raise Invalid, "Choose a UTF-8 CSV under 1 MB." unless text.valid_encoding? && text.bytesize <= 1_000_000
     rows = CSV.parse(text.delete_prefix("\uFEFF"), skip_blanks: true)
@@ -106,6 +107,7 @@ class LibraryRosterImport
       raise Invalid, "More than one volunteer uses #{username.inspect}. Link the guest to their account or use a distinct roster name." unless matches.one?
       id = matches.first
     end
+    @matched_names[username] = id unless @matched_names.keys.any? { |k| k.casecmp?(username) }
     key = "#{day}/#{period}"
     raise Invalid, "An all-day record already exists for #{day}." if @roster.sessions.key?(day)
     shift = @changes[key] ||= begin
