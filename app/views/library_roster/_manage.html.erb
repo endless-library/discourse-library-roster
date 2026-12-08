@@ -4,6 +4,38 @@
   <%= link_to label, "#{endpoint}?view=manage&tool=#{key}", aria: {current: ("page" if @tool == key)} %>
 <% end %></nav><div>
 <% if @can_manage %>
+<% if @tool == "swap_history" %>
+<section class="el-roster__tool"><h2>Swap history</h2>
+  <% if @roster.swap_history.empty? %>
+    <p>No swap activity recorded yet.</p>
+  <% else %>
+    <% labels = { "offer_swap" => "Offered open swap", "withdraw_offer" => "Withdrew open swap", "propose_swap" => "Proposed direct swap", "claim_offer" => "Claimed open swap", "accept_swap" => "Accepted swap", "decline_swap" => "Declined swap", "cancel_swap" => "Cancelled proposal" } %>
+    <div class="el-roster__scroll">
+      <table aria-label="Swap history">
+        <thead><tr><th>When</th><th>Event</th><th>From</th><th>To</th><th>Shifts</th></tr></thead>
+        <tbody>
+          <% tz = defined?(SiteSetting) && Time.respond_to?(:find_zone!) ? Time.find_zone!(SiteSetting.library_roster_timezone) : nil %>
+          <% @roster.swap_history.reverse_each do |entry| %>
+            <% when_text = begin
+                 t = Time.iso8601(entry["at"].to_s)
+                 (tz ? t.in_time_zone(tz) : t.getlocal).strftime("%-d %b %Y, %H:%M")
+               rescue ArgumentError
+                 entry["at"].to_s
+               end %>
+            <tr>
+              <td><%= when_text %></td>
+              <td><%= labels[entry["action"]] || entry["action"] %></td>
+              <td><%= @names[entry["from"]] || entry["from"] %></td>
+              <td><%= entry["to"] ? (@names[entry["to"]] || entry["to"]) : "—" %></td>
+              <td><%= [entry["offered"]&.tr("/", " "), entry["wanted"]&.tr("/", " ")].compact.join(" ↔ ") %></td>
+            </tr>
+          <% end %>
+        </tbody>
+      </table>
+    </div>
+  <% end %>
+</section>
+<% end %>
 <% if @tool == "closures" %>
   <section class="el-roster__tool" id="library-closures"><h2>Library closures</h2>
     <%= form_tag endpoint do %>
@@ -83,11 +115,12 @@ end %>
       <%= form_tag endpoint do %>
         <%= hidden_field_tag :operation, "guest_preferences" %><%= hidden_field_tag :guest, guest %>
         <% gpref = @roster.preference(guest) %>
+        <% gmax = gpref.key?("max_shifts_per_week") ? gpref["max_shifts_per_week"].presence_in(%w[1 2 3]) : "1" %>
         <label>Active from <input type="date" name="guest_from" value="<%= gpref["guest_from"] %>"></label>
         <label>Active through <input type="date" name="guest_through" value="<%= gpref["guest_through"] %>"></label>
-        <label>Preferred day <select name="day"><option value="">No preference</option><%= options_for_select(@roster.days, gpref["day"]) %></select></label>
-        <label>Shift <select name="period"><option value="">Either shift</option><%= options_for_select(LibraryRoster::PERIODS, gpref["period"]) %></select></label>
-        <label>Max shifts/week <select name="weekend"><option value="">No limit</option><%= options_for_select(%w[1 2 3], gpref["weekend"]&.to_s) %></select></label>
+        <label>Preferred day <select name="day"><option value="">No preference</option><%= options_for_select(@roster.days, gpref["preferred_day"]) %></select></label>
+        <label>Shift <select name="period"><option value="">Either shift</option><%= options_for_select(LibraryRoster::PERIODS, gpref["preferred_period"]) %></select></label>
+        <label>Max shifts/week <select name="weekend"><option value="none"<%= ' selected' if gmax.nil? %>>No limit</option><%= options_for_select(%w[1 2 3], gmax) %></select></label>
         <button>Save preferences</button>
       <% end %>
       <%= form_tag endpoint do %>
@@ -152,15 +185,17 @@ end %>
   <p>Set shift preferences on behalf of any librarian.</p>
   <% @members.except(*@roster.guests.keys).sort_by { |_, name| name.downcase }.each do |id, name| %>
     <% mpref = @roster.preference(id) %>
-    <% summary_parts = [mpref["day"] || "Any day", mpref["period"] || "Either shift", (mpref["weekend"] ? "Max #{mpref["weekend"]}/wk" : nil), (mpref["consecutive"] == "avoid" ? "Avoid consecutive" : nil)].compact %>
+    <% mmax = mpref.key?("max_shifts_per_week") ? mpref["max_shifts_per_week"].presence_in(%w[1 2 3]) : "1" %>
+    <% mallow = mpref["consecutive_weekends"] == "allow" %>
+    <% summary_parts = [mpref["preferred_day"] || "Any day", mpref["preferred_period"] || "Either shift", (mmax ? "Max #{mmax}/wk" : "No weekly limit"), (mallow ? "Consecutive OK" : "Avoid consecutive")].compact %>
     <details class="el-roster__card">
       <summary><%= name %> <small><%= summary_parts.join(" · ") %></small></summary>
       <%= form_tag endpoint do %>
         <%= hidden_field_tag :operation, "member_preferences" %><%= hidden_field_tag :member, id %>
-        <label>Preferred day <select name="day"><option value="">No preference</option><%= options_for_select(@roster.days, mpref["day"]) %></select></label>
-        <label>Shift <select name="period"><option value="">Either shift</option><%= options_for_select(LibraryRoster::PERIODS, mpref["period"]) %></select></label>
-        <label>Max shifts/week <select name="weekend"><option value="">No limit</option><%= options_for_select(%w[1 2 3], mpref["weekend"]&.to_s) %></select></label>
-        <label>Consecutive weekends <select name="consecutive"><option value="ok">OK</option><option value="avoid"<%= ' selected' if mpref["consecutive"] == "avoid" %>>Avoid</option></select></label>
+        <label>Preferred day <select name="day"><option value="">No preference</option><%= options_for_select(@roster.days, mpref["preferred_day"]) %></select></label>
+        <label>Shift <select name="period"><option value="">Either shift</option><%= options_for_select(LibraryRoster::PERIODS, mpref["preferred_period"]) %></select></label>
+        <label>Max shifts/week <select name="weekend"><option value="none"<%= ' selected' if mmax.nil? %>>No limit</option><%= options_for_select(%w[1 2 3], mmax) %></select></label>
+        <label>Consecutive weekends <select name="consecutive"><option value="avoid"<%= ' selected' unless mallow %>>Avoid</option><option value="allow"<%= ' selected' if mallow %>>OK</option></select></label>
         <button>Save preferences</button>
       <% end %>
     </details>

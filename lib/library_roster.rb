@@ -6,7 +6,7 @@ require_relative "library_roster_allocator"
 class LibraryRoster
   class GuestLinkConflict < StandardError; end
 
-  attr_reader :guests, :members, :sessions, :preferences, :notes, :days, :swaps, :offers
+  attr_reader :guests, :members, :sessions, :preferences, :notes, :days, :swaps, :offers, :swap_history, :swap_notices
 
   def initialize(state, members, today, shift_started: nil)
     @state = state
@@ -25,6 +25,8 @@ class LibraryRoster
     @shift_started = shift_started
     @offers = state["offers"] ||= {}
     @swaps = state["swaps"] ||= {}
+    @swap_history = state["swap_history"] ||= []
+    @swap_notices = state["swap_notices"] ||= {}
     discard_invalid_swaps
   end
 
@@ -224,14 +226,14 @@ class LibraryRoster
         from.empty? ? pref.delete("guest_from") : pref["guest_from"] = from
         through.empty? ? pref.delete("guest_through") : pref["guest_through"] = through
         day = params[:day].to_s
-        day.empty? ? pref.delete("day") : pref["day"] = day if day.empty? || days.include?(day)
+        day.empty? ? pref.delete("preferred_day") : pref["preferred_day"] = day if day.empty? || days.include?(day)
         period = params[:period].to_s
-        period.empty? ? pref.delete("period") : pref["period"] = period if period.empty? || PERIODS.include?(period)
+        period.empty? ? pref.delete("preferred_period") : pref["preferred_period"] = period if period.empty? || PERIODS.include?(period)
         weekend = params[:weekend].to_s
-        if weekend.empty?
-          pref.delete("weekend")
+        if weekend.empty? || weekend == "none"
+          pref["max_shifts_per_week"] = "none"
         elsif %w[1 2 3].include?(weekend)
-          pref["weekend"] = weekend.to_i
+          pref["max_shifts_per_week"] = weekend
         end
       else
         change(action.delete_prefix("guest_"), guest, false, params)
@@ -242,18 +244,18 @@ class LibraryRoster
       raise Discourse::InvalidParameters unless members.key?(member) && !guests.key?(member)
       pref = preferences[member] ||= preference(member)
       day = params[:day].to_s
-      day.empty? ? pref.delete("day") : pref["day"] = day if day.empty? || days.include?(day)
+      day.empty? ? pref.delete("preferred_day") : pref["preferred_day"] = day if day.empty? || days.include?(day)
       period = params[:period].to_s
-      period.empty? ? pref.delete("period") : pref["period"] = period if period.empty? || PERIODS.include?(period)
+      period.empty? ? pref.delete("preferred_period") : pref["preferred_period"] = period if period.empty? || PERIODS.include?(period)
       weekend = params[:weekend].to_s
-      if weekend.empty?
-        pref.delete("weekend")
+      if weekend.empty? || weekend == "none"
+        pref["max_shifts_per_week"] = "none"
       elsif %w[1 2 3].include?(weekend)
-        pref["weekend"] = weekend.to_i
+        pref["max_shifts_per_week"] = weekend
       end
       case params[:consecutive].to_s
-      when "avoid" then pref["consecutive"] = "avoid"
-      when "ok", "" then pref.delete("consecutive")
+      when "allow", "ok" then pref["consecutive_weekends"] = "allow"
+      when "avoid", "" then pref.delete("consecutive_weekends")
       end
     when "offer_swap"
       offered = params[:offered]
@@ -262,26 +264,36 @@ class LibraryRoster
       offer["auto_accept"] = false if params[:auto_accept] == "0"
       unless offers.values.any? { |existing| existing.values_at("from", "offered") == [actor, offered] }
         offers[SecureRandom.uuid] = offer
+        record_swap_patch("offer_swap", actor: actor, from: actor, offered: offered)
       end
     when "propose_swap"
       offered = params[:offered].to_s
       to, wanted = params[:target].present? ? params[:target].to_s.split("|", 2) : [params[:to].to_s, params[:wanted].to_s]
       raise Discourse::InvalidParameters, "That swap is no longer available." unless swap_possible?(actor, offered, to, wanted)
       proposal = { "from" => actor, "offered" => offered, "to" => to, "wanted" => wanted }
-      swaps[SecureRandom.uuid] = proposal unless swaps.value?(proposal)
+      unless swaps.value?(proposal)
+        swaps[SecureRandom.uuid] = proposal
+        record_swap_patch("propose_swap", actor: actor, from: actor, to: to, offered: offered, wanted: wanted)
+      end
     when "withdraw_offer", "claim_offer"
       offer = offers.fetch(params[:id]) { raise Discourse::InvalidParameters }
       from, offered = offer.values_at("from", "offered")
       if action == "withdraw_offer"
         raise Discourse::InvalidAccess unless actor == from
+        record_swap_patch("withdraw_offer", actor: actor, from: from, offered: offered)
       elsif offer["auto_accept"] == false
         wanted = params[:wanted]
         raise Discourse::InvalidParameters unless swap_possible?(from, offered, actor, wanted)
         proposal = { "from" => actor, "offered" => wanted, "to" => from, "wanted" => offered, "offer_id" => params[:id] }
-        swaps[SecureRandom.uuid] = proposal unless swaps.value?(proposal)
+        unless swaps.value?(proposal)
+          swaps[SecureRandom.uuid] = proposal
+          record_swap_patch("propose_swap", actor: actor, from: actor, to: from, offered: wanted, wanted: offered)
+        end
         return
       else
         exchange!(from, offered, actor, params[:wanted])
+        record_swap_patch("claim_offer", actor: actor, from: from, to: actor, offered: offered, wanted: params[:wanted])
+        add_swap_notice(from, with_id: actor, gave: offered, took: params[:wanted])
       end
       offers.delete(params[:id])
     when "accept_swap", "decline_swap", "cancel_swap"
@@ -290,8 +302,17 @@ class LibraryRoster
       raise Discourse::InvalidAccess unless actor == (action == "cancel_swap" ? from : to)
       if action == "accept_swap"
         exchange!(from, offered, to, wanted)
+        add_swap_notice(from, with_id: to, gave: offered, took: wanted)
       end
+      record_swap_patch(action, actor: actor, from: from, to: to, offered: offered, wanted: wanted)
       swaps.delete(params[:id])
+    when "dismiss_swap_notice"
+      raise Discourse::InvalidAccess unless @members.key?(actor)
+      list = swap_notices[actor]
+      if list
+        list.reject! { |n| n["id"] == params[:id].to_s }
+        swap_notices.delete(actor) if list.empty?
+      end
     when "pause", "remove_pause"
       raise Discourse::InvalidAccess unless @members.key?(actor)
       first, last = [params[:first], params[:last]].map { |date| valid_day(date) }
@@ -419,7 +440,7 @@ class LibraryRoster
       choices = {
         "preferred_day" => days.select { |roster_day| weekday_available?(actor, roster_day) },
         "preferred_period" => %w[Morning Afternoon],
-        "max_shifts_per_week" => %w[1 2 3],
+        "max_shifts_per_week" => %w[1 2 3 none],
         "consecutive_weekends" => %w[allow],
       }
       value = params[:value].to_s
@@ -534,6 +555,25 @@ class LibraryRoster
 
   private
 
+  def add_swap_notice(user_id, with_id:, gave:, took:)
+    list = swap_notices[user_id] ||= []
+    list << { "id" => SecureRandom.uuid, "with" => with_id, "gave" => gave, "took" => took, "at" => Time.now.utc.iso8601 }
+  end
+
+  def record_swap_patch(action, actor:, from:, offered:, to: nil, wanted: nil)
+    entry = {
+      "at" => Time.now.utc.iso8601,
+      "action" => action,
+      "actor" => actor,
+      "from" => from,
+      "to" => to,
+      "offered" => offered,
+      "wanted" => wanted,
+    }.compact
+    swap_history << entry
+    swap_history.shift(swap_history.size - 200) if swap_history.size > 200
+  end
+
   def link_guest(guest, account)
     raise Discourse::InvalidParameters unless members.key?(account) && !guests.key?(account)
     conflicts = sessions.filter_map do |key, shift|
@@ -563,7 +603,7 @@ class LibraryRoster
     if prefs = preferences.delete(guest)
       account_pref = preferences[account] ||= preference(account)
       account_pref["away"] |= prefs.fetch("away", [])
-      %w[day period weekend consecutive].each do |key|
+      %w[preferred_day preferred_period max_shifts_per_week consecutive_weekends].each do |key|
         has_guest_val = !prefs[key].nil? && !prefs[key].to_s.empty?
         has_acct_val = !account_pref[key].nil? && !account_pref[key].to_s.empty?
         account_pref[key] = prefs[key] if has_guest_val && !has_acct_val
@@ -828,7 +868,9 @@ class LibraryRoster
   end
 
   def max_shifts_per_week(id)
-    Integer(preference(id)["max_shifts_per_week"].to_s, exception: false)
+    pref = preference(id)
+    return 1 unless pref.key?("max_shifts_per_week")
+    Integer(pref["max_shifts_per_week"].to_s, exception: false)
   end
 
   def release_bookings(actor)

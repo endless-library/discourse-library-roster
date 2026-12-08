@@ -1,10 +1,19 @@
 <% shift_label = ->(key) { day, period = key.split("/"); [Date.iso8601(day).strftime("%-d %B"), period || "All day"].join(" · ") } %>
+<% notices = Array(@roster.swap_notices[@actor]) %>
 <% visible_offers = @roster.offers.filter_map do |id, offer|
   owner, offered = offer.values_at("from", "offered")
   matches = @my_shifts.select { |key, _| @roster.swap_possible?(owner, offered, @actor, key) }
   [id, offer, matches] if owner == @actor || matches.any?
 end %>
-<% if visible_offers.empty? && @roster.swaps.values.none? { |swap| swap.values_at("from", "to").include?(@actor) } %><p>No swap requests or open offers for you.</p><% end %>
+<% notices.each do |notice| %>
+  <section class="el-roster__card">
+    <h2>Swap accepted by <%= @names[notice["with"]] || notice["with"] %></h2>
+    <p>You gave · <%= shift_label.call(notice["gave"]) %></p>
+    <p>You took · <%= shift_label.call(notice["took"]) %></p>
+    <%= button_to "Dismiss", endpoint, params: { operation: "dismiss_swap_notice", id: notice["id"] } %>
+  </section>
+<% end %>
+<% if notices.empty? && visible_offers.empty? && @roster.swaps.values.none? { |swap| swap.values_at("from", "to").include?(@actor) } %><p>No swap requests or open offers for you.</p><% end %>
 <% if visible_offers.any? %>
 <section class="el-roster__card"><h2>Open swaps</h2>
   <% visible_offers.each do |id, offer, matches| %>

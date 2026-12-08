@@ -165,7 +165,10 @@ class LibraryRosterController < ApplicationController
     _, @roster = LibraryRosterStore.read(@members)
     @members = @roster.members
     @today = Time.find_zone!(SiteSetting.library_roster_timezone).today.iso8601
-    ids = @roster.sessions.values.flat_map { |s| s["seats"].filter_map { |seat| seat["user"] } }.uniq
+    ids = @roster.sessions.values.flat_map { |s| s["seats"].filter_map { |seat| seat["user"] } }
+    ids += @roster.swap_history.flat_map { |e| e.values_at("actor", "from", "to").compact }
+    ids += Array(@roster.swap_notices[@actor]).filter_map { |n| n["with"] }
+    ids.uniq!
     @names = User.where(id: ids - @members.keys).pluck(:id, :username).to_h.transform_keys(&:to_s).merge(@members)
     @my_shifts = @roster.sessions.select do |key, shift|
       key.split("/").first >= @today && shift["seats"].any? { |seat| seat["user"] == @actor }
@@ -182,6 +185,7 @@ class LibraryRosterController < ApplicationController
       "reviews" => "Availability reviews",
       "unavailable" => "Who’s unavailable",
       "workload" => "Workload",
+      "swap_history" => "Swap history",
       "closures" => "Library closures",
       "guests" => "Guest volunteers",
       "import" => "Import & export",
@@ -195,6 +199,7 @@ class LibraryRosterController < ApplicationController
     @current_month = Date.iso8601(@today).beginning_of_month
     @month = valid_month(params[:month]) || @current_month
     @swap_count = @roster.swaps.values.count { |swap| swap["to"] == @actor }
+    @swap_count += Array(@roster.swap_notices[@actor]).size
     @swap_count += @roster.offers.values.count do |offer|
       offer["from"] != @actor && @my_shifts.any? { |key, _| @roster.swap_possible?(offer["from"], offer["offered"], @actor, key) }
     end
@@ -304,6 +309,7 @@ class LibraryRosterController < ApplicationController
       "accept_swap" => "Swap accepted. Both shifts updated.",
       "decline_swap" => "Swap declined.",
       "cancel_swap" => "Proposal withdrawn.",
+      "dismiss_swap_notice" => "Notice dismissed.",
       "pause" => "Time away saved.",
       "remove_pause" => "Time away removed.",
       "block" => "Marked unavailable.",

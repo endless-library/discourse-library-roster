@@ -38,7 +38,7 @@
   <% available_days = weekdays.select { |day| @roster.weekday_available?(@actor, day) } %>
   <% day_choice = pref["preferred_day"].presence_in(available_days) %>
   <% period_choice = pref["preferred_period"].presence %>
-  <% max_per_week = pref["max_shifts_per_week"].presence_in(%w[1 2 3]) %>
+  <% max_per_week = pref.key?("max_shifts_per_week") ? pref["max_shifts_per_week"].presence_in(%w[1 2 3]) : "1" %>
   <% partner_name = @members.fetch(pref["partner_id"], "former librarian") %>
   <% partner_summary = "#{pref["partner_mode"] == "only" ? "Only" : "Prefer"} with #{partner_name}" if pref["partner_mode"] %>
   <details name="availability-setting" id="shift-preferences" <%= "open" if params[:panel] == "preferences" %>>
@@ -52,7 +52,7 @@
       </fieldset>
     <% end %>
     <fieldset class="el-roster__choices"><legend>Max shifts per week</legend>
-      <%= button_to("No limit", endpoint, params: {operation: "preference", field: "max_shifts_per_week", value: ""}, aria: {pressed: max_per_week.nil?}) %>
+      <%= button_to("No limit", endpoint, params: {operation: "preference", field: "max_shifts_per_week", value: "none"}, aria: {pressed: max_per_week.nil?}) %>
       <% %w[1 2 3].each do |n| %>
         <%= button_to(n, endpoint, params: {operation: "preference", field: "max_shifts_per_week", value: n}, aria: {pressed: max_per_week == n}) %>
       <% end %>

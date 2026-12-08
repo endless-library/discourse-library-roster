@@ -81,9 +81,9 @@ class GuestTest < Minitest::Test
 
     roster.change("link_guest", "1", true, guest: guest, account: "1")
     pref = roster.preference("1")
-    assert_equal "Sunday", pref["day"]
-    assert_equal "Afternoon", pref["period"]
-    assert_equal 1, pref["weekend"]
+    assert_equal "Sunday", pref["preferred_day"]
+    assert_equal "Afternoon", pref["preferred_period"]
+    assert_equal "1", pref["max_shifts_per_week"]
     assert_nil pref["guest_from"]
     assert_nil pref["guest_through"]
   end
