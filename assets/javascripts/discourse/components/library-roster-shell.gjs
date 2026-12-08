@@ -89,11 +89,18 @@ export default class LibraryRosterShell extends Component {
     }
   }
 
-  applyPostResponse(data) {
+  applyPostResponse(data, element) {
     if (data?.url) {
       const parsed = new URL(data.url, window.location.origin);
       this.pendingHash = parsed.hash || null;
       window.history.replaceState(window.history.state, "", data.url);
+    }
+    if (element && typeof data?.html === "string") {
+      element.innerHTML = data.html;
+      this.syncImportMapSelects(element);
+      if (!this.restoreMonthScroll(element)) {
+        this.scrollToPendingHash();
+      }
     }
     this.args.onUpdate?.(data);
   }
@@ -276,7 +283,7 @@ export default class LibraryRosterShell extends Component {
           contentType: false,
         });
         clearRosterCache();
-        this.applyPostResponse(data);
+        this.applyPostResponse(data, element);
       } catch (error) {
         element.innerHTML = this.args.model?.html || "";
         popupAjaxError(error);
