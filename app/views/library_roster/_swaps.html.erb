@@ -2,34 +2,78 @@
 <% notices = Array(@roster.swap_notices[@actor]) %>
 <% visible_offers = @roster.offers.filter_map do |id, offer|
   owner, offered = offer.values_at("from", "offered")
+  rejected = @roster.rejected_offer?(id, @actor)
   matches = @my_shifts.select { |key, _| @roster.swap_possible?(owner, offered, @actor, key) }
-  [id, offer, matches] if owner == @actor || matches.any?
+  volunteer = @roster.volunteer_possible?(owner, offered, @actor)
+  [id, offer, matches, volunteer] if owner == @actor || (!rejected && (matches.any? || volunteer))
 end %>
 <% notices.each do |notice| %>
+  <% kind = notice["kind"].to_s %>
+  <% with_name = @names[notice["with"]] || notice["with"] %>
+  <% heading = case kind
+     when "volunteer" then notice["gave"] ? "Shift covered by #{with_name}" : "Volunteer accepted by #{with_name}"
+     when "cancelled_swap" then "Swap request withdrawn by #{with_name}"
+     when "cancelled_volunteer" then "Volunteer request withdrawn by #{with_name}"
+     when "withdrawn_swap" then "Swap offer withdrawn by #{with_name}"
+     when "withdrawn_volunteer" then "Volunteer request closed by #{with_name}"
+     when "offer_exhausted" then "No one can take your swap"
+     else "Swap accepted by #{with_name}"
+     end %>
   <section class="el-roster__card">
-    <h2>Swap accepted by <%= @names[notice["with"]] || notice["with"] %></h2>
-    <p>You gave · <%= shift_label.call(notice["gave"]) %></p>
-    <p>You took · <%= shift_label.call(notice["took"]) %></p>
+    <h2><%= heading %></h2>
+    <% if kind == "offer_exhausted" %>
+      <p>Your shift · <%= shift_label.call(notice["gave"]) %></p>
+      <p>Everyone eligible to swap or volunteer has rejected this offer.</p>
+    <% elsif kind == "withdrawn_swap" %>
+      <p>Your shift · <%= shift_label.call(notice["gave"]) %></p>
+      <p>You asked for · <%= shift_label.call(notice["took"]) %></p>
+    <% elsif kind == "withdrawn_volunteer" %>
+      <p>Shift · <%= shift_label.call(notice["took"]) %></p>
+    <% elsif kind == "cancelled_swap" %>
+      <p>Your shift · <%= shift_label.call(notice["gave"]) %></p>
+      <p>They offered · <%= shift_label.call(notice["took"]) %></p>
+    <% elsif kind == "cancelled_volunteer" %>
+      <p>Your shift · <%= shift_label.call(notice["gave"]) %></p>
+    <% else %>
+      <% if notice["gave"] %><p>You gave · <%= shift_label.call(notice["gave"]) %></p><% end %>
+      <% if notice["took"] %><p>You took · <%= shift_label.call(notice["took"]) %></p><% else %><p>No shift in return</p><% end %>
+    <% end %>
     <%= button_to "Dismiss", endpoint, params: { operation: "dismiss_swap_notice", id: notice["id"] } %>
   </section>
 <% end %>
 <% if notices.empty? && visible_offers.empty? && @roster.swaps.values.none? { |swap| swap.values_at("from", "to").include?(@actor) } %><p>No swap requests or open offers for you.</p><% end %>
 <% if visible_offers.any? %>
 <section class="el-roster__card"><h2>Open swaps</h2>
-  <% visible_offers.each do |id, offer, matches| %>
+  <% visible_offers.each do |id, offer, matches, volunteer| %>
     <% owner, offered = offer.values_at("from", "offered") %>
     <div class="el-roster__swap-offer" id="swap-<%= id %>">
     <span><%= owner == @actor ? "You offered" : "You’d work" %></span>
     <h3><%= shift_label.call(offered) %><% unless owner == @actor %><small>Offered by <%= @names[owner] %></small><% end %></h3>
     <% if owner == @actor %>
       <%= button_to "Withdraw swap", endpoint, params: { operation: "withdraw_offer", id: id } %>
+    <% elsif @roster.pending_offer_proposal?(id, @actor) %>
+      <p>Your request is awaiting confirmation.</p>
     <% else %>
+      <% if matches.any? %>
         <%= form_tag endpoint do %>
           <%= hidden_field_tag :operation, "claim_offer" %><%= hidden_field_tag :id, id %>
           <label for="wanted-<%= id %>"><%= @names[owner] %> would work</label>
           <%= select_tag :wanted, options_for_select(matches.map { |k, _| [shift_label.call(k), k] }), id: "wanted-#{id}", prompt: "Select date and time", required: true %>
           <button><%= offer["auto_accept"] == false ? "Request swap" : "Claim swap" %></button>
         <% end %>
+      <% else %>
+        <p>No matching shift to swap.</p>
+      <% end %>
+      <% if volunteer %>
+        <%= form_tag endpoint, class: "el-roster__swap-volunteer" do %>
+          <%= hidden_field_tag :operation, "volunteer_offer" %><%= hidden_field_tag :id, id %>
+          <button>Volunteer without a swap</button>
+        <% end %>
+      <% end %>
+      <%= form_tag endpoint, class: "el-roster__swap-reject" do %>
+        <%= hidden_field_tag :operation, "reject_offer" %><%= hidden_field_tag :id, id %>
+        <button>Reject swap</button>
+      <% end %>
     <% end %>
     </div>
   <% end %>
@@ -38,15 +82,30 @@ end %>
 <% @roster.swaps.each do |id, proposal| %>
   <% from, offered, to, wanted = proposal.values_at("from", "offered", "to", "wanted") %>
   <% next unless [from, to].include?(@actor) %>
-  <section class="el-roster__card">
-    <h2><%= @actor == to ? "Swap request from #{@names[from]}" : "Swap proposed to #{@names[to]}" %></h2>
-    <p>Your shift · <%= shift_label.call((@actor == to ? wanted : offered)) %></p>
-    <p>You would take · <%= shift_label.call((@actor == to ? offered : wanted)) %></p>
-    <% if @actor == to %>
-      <%= button_to "Accept swap", endpoint, params: { operation: "accept_swap", id: id } %>
-      <%= button_to "Decline", endpoint, params: { operation: "decline_swap", id: id } %>
+  <section class="el-roster__card" id="swap-<%= id %>">
+    <% if proposal["volunteer"] %>
+      <% if @actor == to %>
+        <h2>Volunteer request from <%= @names[from] %></h2>
+        <p>Your shift · <%= shift_label.call(wanted) %></p>
+        <p>No shift in return</p>
+        <%= button_to "Accept volunteer", endpoint, params: { operation: "accept_swap", id: id } %>
+        <%= button_to "Decline", endpoint, params: { operation: "decline_swap", id: id } %>
+      <% else %>
+        <h2>Volunteer proposed to <%= @names[to] %></h2>
+        <p>You would take · <%= shift_label.call(wanted) %></p>
+        <p>No shift in return</p>
+        <%= button_to "Withdraw proposal", endpoint, params: { operation: "cancel_swap", id: id } %>
+      <% end %>
     <% else %>
-      <%= button_to "Withdraw proposal", endpoint, params: { operation: "cancel_swap", id: id } %>
+      <h2><%= @actor == to ? "Swap request from #{@names[from]}" : "Swap proposed to #{@names[to]}" %></h2>
+      <p>Your shift · <%= shift_label.call((@actor == to ? wanted : offered)) %></p>
+      <p>You would take · <%= shift_label.call((@actor == to ? offered : wanted)) %></p>
+      <% if @actor == to %>
+        <%= button_to "Accept swap", endpoint, params: { operation: "accept_swap", id: id } %>
+        <%= button_to "Decline", endpoint, params: { operation: "decline_swap", id: id } %>
+      <% else %>
+        <%= button_to "Withdraw proposal", endpoint, params: { operation: "cancel_swap", id: id } %>
+      <% end %>
     <% end %>
   </section>
 <% end %>

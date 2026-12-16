@@ -124,9 +124,15 @@ class LibraryRosterController < ApplicationController
   def update
     return schedule if params[:operation] == "schedule"
 
+    status_operation = params[:operation]
     LibraryRosterStore.update do |roster, members|
       can_manage = roster_manager?(members)
       raise Discourse::InvalidAccess unless can_manage || members.key?(@actor)
+      if %w[accept_swap decline_swap cancel_swap].include?(status_operation) && roster.swaps.dig(params[:id], "volunteer")
+        status_operation = status_operation.sub("_swap", "_volunteer")
+      elsif status_operation == "volunteer_offer" && roster.offers.dig(params[:id], "auto_accept") == false
+        status_operation = "propose_volunteer"
+      end
       if params[:operation] == "roster_days"
         roster.change_days(params[:days], admin: current_user.admin?)
       else
@@ -148,7 +154,7 @@ class LibraryRosterController < ApplicationController
     query = { view: view, tool: tool || params[:tool].presence_in(%w[assignments]), panel: panel, month: valid_month(params[:month])&.strftime("%Y-%m") }.compact
     path = "#{Discourse.base_path}/library-roster"
     path += "?#{query.to_query}" if query.any?
-    flash[:roster_status] = status_message_for(params[:operation])
+    flash[:roster_status] = status_message_for(status_operation)
     roster_redirect(path)
   rescue LibraryRoster::GuestLinkConflict => error
     flash[:guest_link_error] = error.message
@@ -200,8 +206,11 @@ class LibraryRosterController < ApplicationController
     @month = valid_month(params[:month]) || @current_month
     @swap_count = @roster.swaps.values.count { |swap| swap["to"] == @actor }
     @swap_count += Array(@roster.swap_notices[@actor]).size
-    @swap_count += @roster.offers.values.count do |offer|
-      offer["from"] != @actor && @my_shifts.any? { |key, _| @roster.swap_possible?(offer["from"], offer["offered"], @actor, key) }
+    @swap_count += @roster.offers.count do |id, offer|
+      offer["from"] != @actor &&
+        !@roster.rejected_offer?(id, @actor) &&
+        !@roster.pending_offer_proposal?(id, @actor) &&
+        @roster.offer_actionable_for?(offer, @actor)
     end
     if @can_manage && @view == "manage" && @tool == "generate"
       published = @roster.published_through
@@ -305,10 +314,16 @@ class LibraryRosterController < ApplicationController
       "offer_swap" => "Open offer posted.",
       "propose_swap" => "Swap proposal sent.",
       "withdraw_offer" => "Offer withdrawn.",
+      "reject_offer" => "Offer rejected.",
       "claim_offer" => "Swap updated.",
+      "volunteer_offer" => "You volunteered for the shift.",
+      "propose_volunteer" => "Volunteer request sent.",
       "accept_swap" => "Swap accepted. Both shifts updated.",
+      "accept_volunteer" => "Volunteer accepted. Shift updated.",
       "decline_swap" => "Swap declined.",
+      "decline_volunteer" => "Volunteer request declined.",
       "cancel_swap" => "Proposal withdrawn.",
+      "cancel_volunteer" => "Volunteer request withdrawn.",
       "dismiss_swap_notice" => "Notice dismissed.",
       "pause" => "Time away saved.",
       "remove_pause" => "Time away removed.",

@@ -9,7 +9,7 @@
   <% if @roster.swap_history.empty? %>
     <p>No swap activity recorded yet.</p>
   <% else %>
-    <% labels = { "offer_swap" => "Offered open swap", "withdraw_offer" => "Withdrew open swap", "propose_swap" => "Proposed direct swap", "claim_offer" => "Claimed open swap", "accept_swap" => "Accepted swap", "decline_swap" => "Declined swap", "cancel_swap" => "Cancelled proposal" } %>
+    <% labels = { "offer_swap" => "Offered open swap", "withdraw_offer" => "Withdrew open swap", "propose_swap" => "Proposed direct swap", "claim_offer" => "Claimed open swap", "volunteer_offer" => "Volunteered for open shift", "propose_volunteer" => "Requested to volunteer", "accept_swap" => "Accepted swap", "accept_volunteer" => "Accepted volunteer", "decline_swap" => "Declined swap", "decline_volunteer" => "Declined volunteer", "cancel_swap" => "Cancelled proposal", "cancel_volunteer" => "Cancelled volunteer request" } %>
     <div class="el-roster__scroll">
       <table aria-label="Swap history">
         <thead><tr><th>When</th><th>Event</th><th>From</th><th>To</th><th>Shifts</th></tr></thead>

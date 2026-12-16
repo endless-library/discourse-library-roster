@@ -19,8 +19,8 @@ Use a Discourse version with the bundled `discourse-events` plugin. Enable `disc
 - Preview, regenerate, and publish morning and afternoon shifts with two places per shift, or manually schedule and edit individual assignments.
 - Set operating days and close individual dates.
 - Set usual per-shift availability, shift preferences, partner preferences, unavailable dates, availability review dates, and time away.
-- Propose direct swaps, post open swap offers, and volunteer for open places.
-- Opt in to private Discourse messages for shift reminders and available swaps.
+- Propose direct swaps, post open swap offers, volunteer for open places, and take an offered shift without a swap.
+- Opt in to private Discourse messages for shift reminders and available swaps; swap requests also message the librarian who needs to confirm.
 - Publish upcoming shifts to Discourse Calendar.
 - Review workloads (including % of shifts since first shift) and check who is unavailable or still to review availability.
 - Import past shifts from CSV and export the roster as CSV.

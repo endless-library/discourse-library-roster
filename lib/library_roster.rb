@@ -164,12 +164,35 @@ class LibraryRoster
   def swap_possible?(from, offered, to, wanted)
     return false if from == to || offered == wanted
     [[from, offered, to], [to, wanted, from]].all? do |owner, key, incoming|
-      shift = sessions[key]
-      next false unless shift && !shift["closed"]
-      upcoming_shift?(key) && eligible?(incoming, key) &&
-        shift["seats"].any? { |seat| seat["user"] == owner } &&
-        shift["seats"].none? { |seat| seat["user"] == incoming } &&
-        compatible_pair?(shift["seats"].map { |seat| seat["user"] == owner ? incoming : seat["user"] })
+      volunteer_possible?(owner, key, incoming)
+    end
+  end
+
+  def volunteer_possible?(owner, key, incoming)
+    return false if owner == incoming || guests.key?(owner) || guests.key?(incoming)
+    shift = sessions[key]
+    return false unless shift && !shift["closed"]
+    upcoming_shift?(key) && eligible?(incoming, key) &&
+      shift["seats"].any? { |seat| seat["user"] == owner } &&
+      shift["seats"].none? { |seat| seat["user"] == incoming } &&
+      compatible_pair?(shift["seats"].map { |seat| seat["user"] == owner ? incoming : seat["user"] })
+  end
+
+  def pending_offer_proposal?(offer_id, actor)
+    swaps.values.any? { |proposal| proposal["offer_id"] == offer_id && proposal["from"] == actor }
+  end
+
+  def rejected_offer?(offer_id, actor)
+    offer = offers[offer_id]
+    offer && Array(offer["rejected_by"]).include?(actor)
+  end
+
+  def offer_actionable_for?(offer, actor)
+    owner, offered = offer.values_at("from", "offered")
+    return false if owner == actor || !@members.key?(actor) || guests.key?(actor)
+    return true if volunteer_possible?(owner, offered, actor)
+    sessions.any? do |key, shift|
+      shift["seats"].any? { |seat| seat["user"] == actor } && swap_possible?(owner, offered, actor, key)
     end
   end
 
@@ -186,12 +209,16 @@ class LibraryRoster
   def swap_alert_recipients(offer, future_keys)
     owner, offered = offer.values_at("from", "offered")
     return [] if !future_keys.include?(offered)
-    future_keys.flat_map do |wanted|
+    swappers = future_keys.flat_map do |wanted|
       sessions.fetch(wanted)["seats"].filter_map do |seat|
         id = seat["user"]
         id if id && preference(id)["swap_alerts"] == true && swap_possible?(owner, offered, id, wanted)
       end
-    end.uniq
+    end
+    volunteers = @members.keys.select do |id|
+      preference(id)["swap_alerts"] == true && volunteer_possible?(owner, offered, id)
+    end
+    (swappers + volunteers).uniq
   end
 
   def change(action, actor, can_manage, params)
@@ -268,24 +295,60 @@ class LibraryRoster
       end
     when "propose_swap"
       offered = params[:offered].to_s
-      to, wanted = params[:target].present? ? params[:target].to_s.split("|", 2) : [params[:to].to_s, params[:wanted].to_s]
+      target = params[:target].to_s
+      to, wanted = target.empty? ? [params[:to].to_s, params[:wanted].to_s] : target.split("|", 2)
       raise Discourse::InvalidParameters, "That swap is no longer available." unless swap_possible?(actor, offered, to, wanted)
       proposal = { "from" => actor, "offered" => offered, "to" => to, "wanted" => wanted }
       unless swaps.value?(proposal)
         swaps[SecureRandom.uuid] = proposal
         record_swap_patch("propose_swap", actor: actor, from: actor, to: to, offered: offered, wanted: wanted)
       end
-    when "withdraw_offer", "claim_offer"
+    when "reject_offer"
+      raise Discourse::InvalidAccess unless @members.key?(actor)
+      offer = offers.fetch(params[:id]) { raise Discourse::InvalidParameters }
+      raise Discourse::InvalidAccess if actor == offer["from"]
+      raise Discourse::InvalidParameters unless offer_actionable_for?(offer, actor)
+      raise Discourse::InvalidParameters, "Withdraw your pending request before rejecting this offer." if pending_offer_proposal?(params[:id], actor)
+      offer["rejected_by"] = Array(offer["rejected_by"]) | [actor]
+      if !offer["exhausted_notified"] && offer_exhausted?(offer)
+        offer["exhausted_notified"] = true
+        add_swap_notice(offer["from"], with_id: actor, gave: offer["offered"], took: nil, kind: "offer_exhausted")
+      end
+    when "withdraw_offer", "claim_offer", "volunteer_offer"
       offer = offers.fetch(params[:id]) { raise Discourse::InvalidParameters }
       from, offered = offer.values_at("from", "offered")
+      raise Discourse::InvalidParameters, "This swap offer was rejected." if action != "withdraw_offer" && rejected_offer?(params[:id], actor)
       if action == "withdraw_offer"
         raise Discourse::InvalidAccess unless actor == from
         record_swap_patch("withdraw_offer", actor: actor, from: from, offered: offered)
+        swaps.each_value do |pending|
+          next unless pending["offer_id"] == params[:id]
+          if pending["volunteer"]
+            add_swap_notice(pending["from"], with_id: from, gave: nil, took: pending["wanted"], kind: "withdrawn_volunteer")
+          else
+            add_swap_notice(pending["from"], with_id: from, gave: pending["offered"], took: pending["wanted"], kind: "withdrawn_swap")
+          end
+        end
+      elsif action == "volunteer_offer"
+        raise Discourse::InvalidParameters unless volunteer_possible?(from, offered, actor)
+        if offer["auto_accept"] == false
+          proposal = { "from" => actor, "to" => from, "wanted" => offered, "offer_id" => params[:id], "volunteer" => true }
+          unless swaps.value?(proposal)
+            raise Discourse::InvalidParameters, "You already have a pending request for this offer." if pending_offer_proposal?(params[:id], actor)
+            swaps[SecureRandom.uuid] = proposal
+            record_swap_patch("propose_volunteer", actor: actor, from: actor, to: from, offered: nil, wanted: offered)
+          end
+          return
+        end
+        volunteer_exchange!(from, offered, actor)
+        record_swap_patch("volunteer_offer", actor: actor, from: from, to: actor, offered: offered)
+        add_swap_notice(from, with_id: actor, gave: offered, took: nil, kind: "volunteer")
       elsif offer["auto_accept"] == false
         wanted = params[:wanted]
         raise Discourse::InvalidParameters unless swap_possible?(from, offered, actor, wanted)
         proposal = { "from" => actor, "offered" => wanted, "to" => from, "wanted" => offered, "offer_id" => params[:id] }
         unless swaps.value?(proposal)
+          raise Discourse::InvalidParameters, "You already have a pending request for this offer." if pending_offer_proposal?(params[:id], actor)
           swaps[SecureRandom.uuid] = proposal
           record_swap_patch("propose_swap", actor: actor, from: actor, to: from, offered: wanted, wanted: offered)
         end
@@ -301,10 +364,26 @@ class LibraryRoster
       from, offered, to, wanted = proposal.values_at("from", "offered", "to", "wanted")
       raise Discourse::InvalidAccess unless actor == (action == "cancel_swap" ? from : to)
       if action == "accept_swap"
-        exchange!(from, offered, to, wanted)
-        add_swap_notice(from, with_id: to, gave: offered, took: wanted)
+        if proposal["volunteer"]
+          volunteer_exchange!(to, wanted, from)
+          add_swap_notice(from, with_id: to, gave: nil, took: wanted, kind: "volunteer")
+        else
+          exchange!(from, offered, to, wanted)
+          add_swap_notice(from, with_id: to, gave: offered, took: wanted)
+        end
+      elsif action == "cancel_swap"
+        if proposal["volunteer"]
+          add_swap_notice(to, with_id: from, gave: wanted, took: nil, kind: "cancelled_volunteer")
+        else
+          add_swap_notice(to, with_id: from, gave: wanted, took: offered, kind: "cancelled_swap")
+        end
       end
-      record_swap_patch(action, actor: actor, from: from, to: to, offered: offered, wanted: wanted)
+      record_action = if proposal["volunteer"]
+        { "accept_swap" => "accept_volunteer", "decline_swap" => "decline_volunteer", "cancel_swap" => "cancel_volunteer" }.fetch(action)
+      else
+        action
+      end
+      record_swap_patch(record_action, actor: actor, from: from, to: to, offered: offered, wanted: wanted)
       swaps.delete(params[:id])
     when "dismiss_swap_notice"
       raise Discourse::InvalidAccess unless @members.key?(actor)
@@ -555,9 +634,11 @@ class LibraryRoster
 
   private
 
-  def add_swap_notice(user_id, with_id:, gave:, took:)
+  def add_swap_notice(user_id, with_id:, gave:, took:, kind: nil)
     list = swap_notices[user_id] ||= []
-    list << { "id" => SecureRandom.uuid, "with" => with_id, "gave" => gave, "took" => took, "at" => Time.now.utc.iso8601 }
+    list << { "id" => SecureRandom.uuid, "with" => with_id, "gave" => gave, "took" => took, "at" => Time.now.utc.iso8601 }.tap do |notice|
+      notice["kind"] = kind if kind
+    end
   end
 
   def record_swap_patch(action, actor:, from:, offered:, to: nil, wanted: nil)
@@ -628,23 +709,42 @@ class LibraryRoster
 
   def offerable?(owner, key)
     shift = sessions[key]
-    @members.key?(owner) && shift && !shift["closed"] && upcoming_shift?(key) &&
+    @members.key?(owner) && !guests.key?(owner) && shift && !shift["closed"] && upcoming_shift?(key) &&
       shift["seats"].any? { |seat| seat["user"] == owner }
   end
 
   def exchange!(from, offered, to, wanted)
     raise Discourse::InvalidParameters unless swap_possible?(from, offered, to, wanted)
     [[offered, from, to], [wanted, to, from]].each do |key, owner, incoming|
-      seat = sessions[key]["seats"].find { |entry| entry["user"] == owner }
-      seat.delete("automatic")
-      seat["user"] = incoming
+      reassign_seat!(key, owner, incoming)
     end
+  end
+
+  def volunteer_exchange!(owner, key, incoming)
+    raise Discourse::InvalidParameters unless volunteer_possible?(owner, key, incoming)
+    reassign_seat!(key, owner, incoming)
+  end
+
+  def reassign_seat!(key, owner, incoming)
+    seat = sessions[key]["seats"].find { |entry| entry["user"] == owner }
+    seat.delete("automatic")
+    seat["user"] = incoming
+  end
+
+  def offer_exhausted?(offer)
+    eligible = @members.keys.select { |id| offer_actionable_for?(offer, id) }
+    eligible.any? && eligible.all? { |id| Array(offer["rejected_by"]).include?(id) }
   end
 
   def discard_invalid_swaps
     offers.delete_if { |_, offer| !offerable?(offer["from"], offer["offered"]) }
-    swaps.delete_if do |_, p|
-      (p["offer_id"] && !offers.key?(p["offer_id"])) || !swap_possible?(*p.values_at("from", "offered", "to", "wanted"))
+    swaps.delete_if do |_, proposal|
+      next true if proposal["offer_id"] && !offers.key?(proposal["offer_id"])
+      if proposal["volunteer"]
+        !volunteer_possible?(proposal["to"], proposal["wanted"], proposal["from"])
+      else
+        !swap_possible?(*proposal.values_at("from", "offered", "to", "wanted"))
+      end
     end
   end
 

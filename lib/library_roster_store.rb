@@ -33,23 +33,29 @@ module LibraryRosterStore
   def self.update(reconcile_calendar: false)
     upcoming = {}
     new_offers = []
+    new_swaps = []
+    exhausted_offers = []
     users_snapshot = nil
     roster_snapshot = nil
 
     with_locked_roster do |state, roster, users|
       existing_offers = roster.offers.keys
+      existing_swaps = roster.swaps.keys
+      existing_exhausted = roster.offers.select { |_, offer| offer["exhausted_notified"] }.keys
       before = roster.sessions.transform_values { |session| calendar_assignment(session) } unless reconcile_calendar
       yield roster, users
       upcoming = roster.sessions.select do |key, session|
         (reconcile_calendar || before[key] != calendar_assignment(session)) && roster.upcoming_shift?(key)
       end.transform_values { |session| session.deep_dup }
       new_offers = roster.offers.keys - existing_offers
+      new_swaps = roster.swaps.keys - existing_swaps
+      exhausted_offers = roster.offers.select { |id, offer| offer["exhausted_notified"] && !existing_exhausted.include?(id) }.keys
       users_snapshot = users
       roster_snapshot = roster
       PluginStore.set(KEY, "state", state)
     end
 
-    return if upcoming.empty? && new_offers.empty?
+    return if upcoming.empty? && new_offers.empty? && new_swaps.empty? && exhausted_offers.empty?
 
     calendar = Topic.find(SiteSetting.library_roster_calendar_topic_id)
     new_post_ids = {}
@@ -87,9 +93,10 @@ module LibraryRosterStore
       end
     end
 
-    new_offers.each do |id|
-      LibraryRosterNotifications.new(roster_snapshot, calendar).send_swap(id)
-    end
+    notifications = LibraryRosterNotifications.new(roster_snapshot, calendar)
+    new_offers.each { |id| notifications.send_swap(id) }
+    new_swaps.each { |id| notifications.send_swap_request(id) }
+    exhausted_offers.each { |id| notifications.send_offer_exhausted(id) }
   end
 
   def self.calendar_assignment(session)

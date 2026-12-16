@@ -22,6 +22,35 @@ class LibraryRosterNotifications
     end
   end
 
+  def send_swap_request(swap_id)
+    swap = @roster.swaps.fetch(swap_id)
+    wanted = swap.fetch("wanted")
+    requester = @roster.members[swap["from"]] || User.where(id: swap["from"]).pick(:username) || "A librarian"
+    if swap["volunteer"]
+      deliver(
+        swap["to"],
+        "library_roster_volunteer_request",
+        wanted,
+        "swap-#{swap_id}",
+        requester: requester,
+      )
+    else
+      deliver(
+        swap["to"],
+        "library_roster_swap_request",
+        wanted,
+        "swap-#{swap_id}",
+        requester: requester,
+        offered: format_shift(starts_at(swap.fetch("offered"))),
+      )
+    end
+  end
+
+  def send_offer_exhausted(offer_id)
+    offer = @roster.offers.fetch(offer_id)
+    deliver(offer["from"], "library_roster_swap_exhausted", offer.fetch("offered"), "swap-#{offer_id}")
+  end
+
   def send_reminders
     changed = false
     deadline = @now + 24.hours
@@ -47,15 +76,19 @@ class LibraryRosterNotifications
     LibraryRosterPersonalEvent.starts_at(key, @zone)
   end
 
-  def deliver(id, type, key, anchor)
+  def format_shift(time)
+    time.strftime("%A %-d %B, %-I:%M %p %Z")
+  end
+
+  def deliver(id, type, key, anchor, **extra)
     return if @roster.guests.key?(id)
     user = User.find_by(id: id)
     return unless user && Guardian.new(user).can_see?(@calendar)
-    start = starts_at(key)
     SystemMessage.create_from_system_user(
       user, type,
-      shift: start.strftime("%A %-d %B, %-I:%M %p %Z"),
+      shift: format_shift(starts_at(key)),
       roster_url: "#{Discourse.base_url}/library-roster##{anchor}",
+      **extra,
     )
   end
 end

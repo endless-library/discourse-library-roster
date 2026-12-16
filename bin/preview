@@ -170,8 +170,12 @@ class ViewContext
     @month = valid_month(params[:month]) || @current_month
 
     @swap_count = @roster.swaps.values.count { |swap| swap["to"] == @actor }
-    @swap_count += @roster.offers.values.count do |offer|
-      offer["from"] != @actor && @my_shifts.any? { |key, _| @roster.swap_possible?(offer["from"], offer["offered"], @actor, key) }
+    @swap_count += Array(@roster.swap_notices[@actor]).size
+    @swap_count += @roster.offers.count do |id, offer|
+      offer["from"] != @actor &&
+        !@roster.rejected_offer?(id, @actor) &&
+        !@roster.pending_offer_proposal?(id, @actor) &&
+        @roster.offer_actionable_for?(offer, @actor)
     end
 
     if @can_manage && @view == "manage" && @tool == "generate"
@@ -435,10 +439,16 @@ STATUS_MESSAGES = {
   "offer_swap" => "Open offer posted.",
   "propose_swap" => "Swap proposal sent.",
   "withdraw_offer" => "Offer withdrawn.",
+  "reject_offer" => "Offer rejected.",
   "claim_offer" => "Swap updated.",
+  "volunteer_offer" => "You volunteered for the shift.",
+  "propose_volunteer" => "Volunteer request sent.",
   "accept_swap" => "Swap accepted. Both shifts updated.",
+  "accept_volunteer" => "Volunteer accepted. Shift updated.",
   "decline_swap" => "Swap declined.",
+  "decline_volunteer" => "Volunteer request declined.",
   "cancel_swap" => "Proposal withdrawn.",
+  "cancel_volunteer" => "Volunteer request withdrawn.",
   "pause" => "Time away saved.",
   "remove_pause" => "Time away removed.",
   "block" => "Marked unavailable.",
@@ -647,6 +657,12 @@ loop do
           begin
             roster = LibraryRoster.new(state, MEMBERS.dup, TODAY)
             can_manage = MANAGERS.include?(current_actor)
+            status_operation = params[:operation]
+            if %w[accept_swap decline_swap cancel_swap].include?(status_operation) && roster.swaps.dig(params[:id], "volunteer")
+              status_operation = status_operation.sub("_swap", "_volunteer")
+            elsif status_operation == "volunteer_offer" && roster.offers.dig(params[:id], "auto_accept") == false
+              status_operation = "propose_volunteer"
+            end
             if params[:operation] == "roster_days"
               roster.change_days(params[:days], admin: ADMINS.include?(current_actor))
             else
@@ -664,7 +680,7 @@ loop do
                    end
             view = tool ? "manage" : params[:view].presence_in(%w[calendar availability shifts swaps manage])
             query = { view: view, tool: tool || params[:tool].presence_in(%w[assignments]), panel: panel, month: params[:month].presence }.compact
-            flash_store[:roster_status] = STATUS_MESSAGES[params[:operation]]
+            flash_store[:roster_status] = STATUS_MESSAGES[status_operation]
             dest = "/library-roster"
             dest += "?#{query.to_query}" if query.any?
             send_response(client, "303 See Other", "text/plain", "", location: dest)

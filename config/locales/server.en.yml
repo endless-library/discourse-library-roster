@@ -12,4 +12,13 @@ en:
       text_body_template: "You’re rostered on for %{shift}. [View your shifts](%{roster_url})."
     library_roster_swap:
       subject_template: "Library shift swap available for %{shift}"
-      text_body_template: "A librarian has offered their shift on %{shift}. [View the offer and choose a shift to trade](%{roster_url})."
+      text_body_template: "A librarian has offered their shift on %{shift}. [View the offer to swap or volunteer to cover it](%{roster_url})."
+    library_roster_swap_request:
+      subject_template: "Library shift swap request from %{requester}"
+      text_body_template: "%{requester} has requested a swap for your library shift on %{shift}, offering their shift on %{offered} in return. [Review and confirm the swap](%{roster_url})."
+    library_roster_volunteer_request:
+      subject_template: "Library shift volunteer request from %{requester}"
+      text_body_template: "%{requester} would like to take your library shift on %{shift} without a swap. [Review and confirm the volunteer](%{roster_url})."
+    library_roster_swap_exhausted:
+      subject_template: "No librarian can take your library shift on %{shift}"
+      text_body_template: "Everyone eligible to swap or volunteer for your library shift on %{shift} has rejected the offer. [View your swap offer](%{roster_url})."
