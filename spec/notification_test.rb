@@ -37,9 +37,11 @@ class NotificationTest < Minitest::Test
     opt("d", swaps: true)
     opt("e", swaps: true)
     @roster.sessions["2027-01-16/Morning"] = shift("c", "d")
-    assert_equal ["d"], recipients
+    assert_equal ["d", "e"], recipients
     assert_equal ["c"], @roster.reminder_recipients(@wanted)
     opt("d")
+    assert_equal ["e"], recipients
+    opt("e")
     assert_empty recipients
   end
 
@@ -60,7 +62,7 @@ class NotificationTest < Minitest::Test
     assert_empty recipients
     @roster.change("unblock", "c", false, day: @day)
     @roster.change("block", "a", false, day: "2027-01-10")
-    assert_empty recipients
+    assert_equal ["c"], recipients
     @roster.change("unblock", "a", false, day: "2027-01-10")
     @roster.change("pause", "c", false, first: @day, last: @day)
     assert_empty recipients
@@ -69,11 +71,10 @@ class NotificationTest < Minitest::Test
     assert_empty recipients
   end
 
-  def test_no_alert_if_either_shift_has_started
+  def test_no_alert_when_offered_shift_started_but_swapless_volunteers_alert_while_their_own_shift_starts
     opt("c", swaps: true)
-    [@offered, @wanted].each do |started|
-      assert_empty @roster.swap_alert_recipients(@offer, @roster.sessions.keys - [started])
-    end
+    assert_empty @roster.swap_alert_recipients(@offer, @roster.sessions.keys - [@offered])
+    assert_equal ["c"], @roster.swap_alert_recipients(@offer, @roster.sessions.keys - [@wanted])
   end
 
   def test_reminders_follow_current_eligible_assignments

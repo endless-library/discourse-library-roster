@@ -212,7 +212,10 @@ RSpec.describe "Library roster" do
     expect(response).to have_http_status(:see_other)
     offers = LibraryRosterStore.read(LibraryRosterStore.members).last.offers
     expect(roster_messages(claimant, "Library shift swap").count).to eq(1)
-    expect(roster_messages(claimant, "Library shift swap").first.first_post.raw).to include("/library-roster#swap-#{offers.keys.fetch(0)}")
+    expect(roster_messages(claimant, "Library shift swap").first.first_post.raw).to include(
+      "/library-roster#swap-#{offers.keys.fetch(0)}",
+      "volunteer to cover",
+    )
     expect(roster_messages(blocked, "Library shift swap")).to be_empty
   end
 
@@ -428,6 +431,9 @@ RSpec.describe "Library roster" do
     sign_in(other)
     swap_id = LibraryRosterStore.read(LibraryRosterStore.members).last.swaps.keys.first
     expect(swap_id).to be_present
+    requests = roster_messages(other, "Library shift swap request")
+    expect(requests.count).to eq(1)
+    expect(requests.first.first_post.raw).to include(librarian.username, "/library-roster#swap-#{swap_id}")
     post "/library-roster", params: { operation: "accept_swap", id: swap_id }
     expect(response).to have_http_status(:see_other)
 
@@ -460,5 +466,336 @@ RSpec.describe "Library roster" do
     get URI.parse(response.location).request_uri
     expect(response).to have_http_status(:ok)
     expect(response.parsed_body["url"]).to end_with("#workload")
+  end
+
+  def schedule_shift(day, period, user)
+    post "/library-roster", params: { operation: "manual_schedule", day: day, period: period, user: user.id.to_s }
+    expect(response).to have_http_status(:see_other)
+  end
+
+  def open_swap_offer(owner, offered, auto_accept: "0")
+    sign_in(owner)
+    params = { operation: "offer_swap", offered: offered }
+    params[:auto_accept] = auto_accept if auto_accept
+    post "/library-roster?view=swaps", params: params
+    expect(response).to have_http_status(:see_other)
+    stored_roster.offers.keys.fetch(0)
+  end
+
+  def stored_roster
+    LibraryRosterStore.read(LibraryRosterStore.members).last
+  end
+
+  def seats_for(key)
+    stored_roster.sessions.dig(key, "seats").map { |seat| seat["user"] }
+  end
+
+  def two_librarian_shifts
+    other = Fabricate(:user)
+    librarians.add(other)
+    sunday = (Date.iso8601(saturday) + 1).iso8601
+    sign_in(admin)
+    schedule_shift(saturday, "Morning", librarian)
+    schedule_shift(sunday, "Morning", other)
+    { other: other, offered: "#{saturday}/Morning", wanted: "#{sunday}/Morning" }
+  end
+
+  it "renders an open swap request and messages the offer owner once when requested" do
+    ctx = two_librarian_shifts
+    offer_id = open_swap_offer(librarian, ctx[:offered])
+
+    sign_in(ctx[:other])
+    get "/library-roster", params: { view: "swaps", fragment: "1" }
+    page = Nokogiri::HTML5(response.body)
+    expect(page.text).to include("Open swaps", "Offered by #{librarian.username}", "Request swap")
+    expect(page.at_css("a.el-roster__tab-swaps sup")&.text).to eq("1")
+    form = page.css("form").find { |candidate| candidate.at_css('input[name="operation"][value="claim_offer"]') }
+    expect(form).to be_present
+    expect(form["action"]).to include("view=swaps")
+    expect(form.at_css('select[name="wanted"]').css("option").map { |option| option["value"] }).to include(ctx[:wanted])
+
+    2.times do
+      post "/library-roster?view=swaps", params: { operation: "claim_offer", id: offer_id, wanted: ctx[:wanted] }
+      expect(response).to have_http_status(:see_other)
+      expect(response.location).to include("view=swaps")
+    end
+    roster = stored_roster
+    swap_id = roster.swaps.keys.fetch(0)
+    expect(roster.swaps.fetch(swap_id)).to include(
+      "from" => ctx[:other].id.to_s,
+      "to" => librarian.id.to_s,
+      "offered" => ctx[:wanted],
+      "wanted" => ctx[:offered],
+    )
+    messages = roster_messages(librarian, "Library shift swap request")
+    expect(messages.count).to eq(1)
+    expect(messages.first.first_post.raw).to include(ctx[:other].username, "/library-roster#swap-#{swap_id}")
+    expect(roster_messages(ctx[:other], "Library shift swap request")).to be_empty
+
+    get "/library-roster", params: { view: "swaps", fragment: "1" }
+    expect(response.body).to include("Your request is awaiting confirmation.")
+    expect(response.body).not_to include('value="claim_offer"')
+    expect(response.body).not_to include('value="volunteer_offer"')
+    expect(Nokogiri::HTML5(response.body).at_css("a.el-roster__tab-swaps sup")).to be_nil
+  end
+
+  it "shows the offer owner a swap confirmation card and moves both shifts when accepted" do
+    ctx = two_librarian_shifts
+    offer_id = open_swap_offer(librarian, ctx[:offered])
+    sign_in(ctx[:other])
+    post "/library-roster?view=swaps", params: { operation: "claim_offer", id: offer_id, wanted: ctx[:wanted] }
+    swap_id = stored_roster.swaps.keys.fetch(0)
+
+    sign_in(librarian)
+    get "/library-roster", params: { view: "swaps", fragment: "1" }
+    card = Nokogiri::HTML5(response.body).at_css("#swap-#{swap_id}")
+    expect(card).to be_present
+    expect(card.text).to include("Swap request from #{ctx[:other].username}", "Accept swap", "Decline")
+
+    post "/library-roster?view=swaps", params: { operation: "accept_swap", id: swap_id }
+    expect(response).to have_http_status(:see_other)
+    expect(seats_for(ctx[:offered])).to include(ctx[:other].id.to_s)
+    expect(seats_for(ctx[:wanted])).to include(librarian.id.to_s)
+    expect(stored_roster.offers).to be_empty
+    expect(stored_roster.swaps).to be_empty
+
+    sign_in(ctx[:other])
+    get "/library-roster", params: { view: "swaps", fragment: "1" }
+    expect(response.body).to include("Swap accepted by #{librarian.username}", "You gave", "You took", "Dismiss")
+    notice = stored_roster.swap_notices.fetch(ctx[:other].id.to_s).fetch(0)
+    post "/library-roster?view=swaps", params: { operation: "dismiss_swap_notice", id: notice["id"] }
+    expect(response).to have_http_status(:see_other)
+    expect(stored_roster.swap_notices[ctx[:other].id.to_s]).to be_nil
+  end
+
+  it "declines a swap request silently and leaves the offer open" do
+    ctx = two_librarian_shifts
+    offer_id = open_swap_offer(librarian, ctx[:offered])
+    sign_in(ctx[:other])
+    post "/library-roster?view=swaps", params: { operation: "claim_offer", id: offer_id, wanted: ctx[:wanted] }
+    swap_id = stored_roster.swaps.keys.fetch(0)
+
+    sign_in(librarian)
+    post "/library-roster?view=swaps", params: { operation: "decline_swap", id: swap_id }
+    expect(response).to have_http_status(:see_other)
+    expect(stored_roster.swaps).to be_empty
+    expect(stored_roster.offers.keys).to eq([offer_id])
+    expect(stored_roster.swap_notices).to be_empty
+
+    sign_in(ctx[:other])
+    get "/library-roster", params: { view: "swaps", fragment: "1" }
+    expect(response.body).not_to include("Swap declined by")
+  end
+
+  it "withdraws a swap request and shows the offer owner a withdrawal notice" do
+    ctx = two_librarian_shifts
+    offer_id = open_swap_offer(librarian, ctx[:offered])
+    sign_in(ctx[:other])
+    post "/library-roster?view=swaps", params: { operation: "claim_offer", id: offer_id, wanted: ctx[:wanted] }
+    swap_id = stored_roster.swaps.keys.fetch(0)
+
+    post "/library-roster?view=swaps", params: { operation: "cancel_swap", id: swap_id }
+    expect(response).to have_http_status(:see_other)
+
+    sign_in(librarian)
+    get "/library-roster", params: { view: "swaps", fragment: "1" }
+    expect(response.body).to include("Swap request withdrawn by #{ctx[:other].username}", "Your shift", "They offered")
+  end
+
+  it "withdraws an open offer and shows pending requesters it closed" do
+    ctx = two_librarian_shifts
+    offer_id = open_swap_offer(librarian, ctx[:offered])
+    sign_in(ctx[:other])
+    post "/library-roster?view=swaps", params: { operation: "claim_offer", id: offer_id, wanted: ctx[:wanted] }
+
+    sign_in(librarian)
+    post "/library-roster?view=swaps", params: { operation: "withdraw_offer", id: offer_id }
+    expect(response).to have_http_status(:see_other)
+    expect(stored_roster.offers).to be_empty
+    expect(stored_roster.swaps).to be_empty
+
+    sign_in(ctx[:other])
+    get "/library-roster", params: { view: "swaps", fragment: "1" }
+    expect(response.body).to include("Swap offer withdrawn by #{librarian.username}", "You asked for")
+  end
+
+  it "offers swapless volunteering to an eligible librarian with no matching shift and messages the owner" do
+    volunteer = Fabricate(:user)
+    librarians.add(volunteer)
+    offered = "#{saturday}/Morning"
+    sign_in(admin)
+    schedule_shift(saturday, "Morning", librarian)
+    offer_id = open_swap_offer(librarian, offered)
+
+    sign_in(volunteer)
+    get "/library-roster", params: { view: "swaps", fragment: "1" }
+    page = Nokogiri::HTML5(response.body)
+    expect(page.text).to include("Open swaps", "Offered by #{librarian.username}", "No matching shift to swap.", "Volunteer without a swap")
+    expect(page.at_css("a.el-roster__tab-swaps sup")&.text).to eq("1")
+    form = page.css("form").find { |candidate| candidate.at_css('input[name="operation"][value="volunteer_offer"]') }
+    expect(form).to be_present
+    expect(form["action"]).to include("view=swaps")
+
+    post "/library-roster?view=swaps", params: { operation: "volunteer_offer", id: offer_id }
+    expect(response).to have_http_status(:see_other)
+    expect(response.location).to include("view=swaps")
+    roster = stored_roster
+    swap_id = roster.swaps.keys.fetch(0)
+    expect(roster.swaps.fetch(swap_id)).to include(
+      "volunteer" => true,
+      "from" => volunteer.id.to_s,
+      "to" => librarian.id.to_s,
+      "wanted" => offered,
+      "offer_id" => offer_id,
+    )
+    expect(seats_for(offered)).to include(librarian.id.to_s)
+    messages = roster_messages(librarian, "Library shift volunteer request")
+    expect(messages.count).to eq(1)
+    expect(messages.first.first_post.raw).to include(volunteer.username, "without a swap", "/library-roster#swap-#{swap_id}")
+    expect(roster_messages(volunteer, "Library shift volunteer request")).to be_empty
+
+    get "/library-roster", params: { view: "swaps", fragment: "1" }
+    expect(response.body).to include("Volunteer request sent.", "Your request is awaiting confirmation.")
+    expect(Nokogiri::HTML5(response.body).at_css("a.el-roster__tab-swaps sup")).to be_nil
+  end
+
+  it "shows the owner a volunteer confirmation card and accepts a swapless volunteer" do
+    volunteer = Fabricate(:user)
+    librarians.add(volunteer)
+    offered = "#{saturday}/Morning"
+    sign_in(admin)
+    schedule_shift(saturday, "Morning", librarian)
+    offer_id = open_swap_offer(librarian, offered)
+    sign_in(volunteer)
+    post "/library-roster?view=swaps", params: { operation: "volunteer_offer", id: offer_id }
+    swap_id = stored_roster.swaps.keys.fetch(0)
+
+    sign_in(librarian)
+    get "/library-roster", params: { view: "swaps", fragment: "1" }
+    card = Nokogiri::HTML5(response.body).at_css("#swap-#{swap_id}")
+    expect(card).to be_present
+    expect(card.text).to include("Volunteer request from #{volunteer.username}", "No shift in return", "Accept volunteer", "Decline")
+
+    post "/library-roster?view=swaps", params: { operation: "accept_swap", id: swap_id }
+    expect(response).to have_http_status(:see_other)
+    expect(seats_for(offered)).to include(volunteer.id.to_s)
+    expect(seats_for(offered)).not_to include(librarian.id.to_s)
+    expect(stored_roster.offers).to be_empty
+    expect(stored_roster.swaps).to be_empty
+    get "/library-roster", params: { view: "swaps", fragment: "1" }
+    expect(response.body).to include("Volunteer accepted. Shift updated.")
+
+    sign_in(volunteer)
+    get "/library-roster", params: { view: "swaps", fragment: "1" }
+    expect(response.body).to include("Volunteer accepted by #{librarian.username}", "You took")
+
+    sign_in(admin)
+    get "/library-roster", params: { view: "manage", tool: "swap_history", fragment: "1" }
+    expect(response.body).to include("Requested to volunteer", "Accepted volunteer")
+  end
+
+  it "declines a volunteer request silently" do
+    volunteer = Fabricate(:user)
+    librarians.add(volunteer)
+    offered = "#{saturday}/Morning"
+    sign_in(admin)
+    schedule_shift(saturday, "Morning", librarian)
+    offer_id = open_swap_offer(librarian, offered)
+    sign_in(volunteer)
+    post "/library-roster?view=swaps", params: { operation: "volunteer_offer", id: offer_id }
+    swap_id = stored_roster.swaps.keys.fetch(0)
+
+    sign_in(librarian)
+    post "/library-roster?view=swaps", params: { operation: "decline_swap", id: swap_id }
+    expect(response).to have_http_status(:see_other)
+    expect(stored_roster.swaps).to be_empty
+    expect(stored_roster.offers.keys).to eq([offer_id])
+    expect(stored_roster.swap_notices).to be_empty
+
+    sign_in(volunteer)
+    get "/library-roster", params: { view: "swaps", fragment: "1" }
+    expect(response.body).not_to include("Volunteer request declined by")
+  end
+
+  it "rejects an open swap silently and hides it only for that librarian" do
+    ctx = two_librarian_shifts
+    other_viewer = Fabricate(:user)
+    librarians.add(other_viewer)
+    offer_id = open_swap_offer(librarian, ctx[:offered])
+
+    sign_in(ctx[:other])
+    get "/library-roster", params: { view: "swaps", fragment: "1" }
+    expect(response.body).to include("Offered by #{librarian.username}", "Reject swap")
+    expect(Nokogiri::HTML5(response.body).at_css("a.el-roster__tab-swaps sup")&.text).to eq("1")
+    post "/library-roster?view=swaps", params: { operation: "reject_offer", id: offer_id }
+    expect(response).to have_http_status(:see_other)
+    expect(stored_roster.offers.keys).to eq([offer_id])
+    expect(stored_roster.offers.fetch(offer_id)["rejected_by"]).to eq([ctx[:other].id.to_s])
+    expect(stored_roster.swap_notices).to be_empty
+
+    get "/library-roster", params: { view: "swaps", fragment: "1" }
+    expect(response.body).not_to include("Offered by #{librarian.username}")
+    expect(Nokogiri::HTML5(response.body).at_css("a.el-roster__tab-swaps sup")).to be_nil
+
+    sign_in(other_viewer)
+    get "/library-roster", params: { view: "swaps", fragment: "1" }
+    expect(response.body).to include("Offered by #{librarian.username}")
+    expect(Nokogiri::HTML5(response.body).at_css("a.el-roster__tab-swaps sup")&.text).to eq("1")
+  end
+
+  it "notifies the offer owner when every eligible librarian rejects the offer" do
+    ctx = two_librarian_shifts
+    offer_id = open_swap_offer(librarian, ctx[:offered])
+
+    sign_in(ctx[:other])
+    post "/library-roster?view=swaps", params: { operation: "reject_offer", id: offer_id }
+    expect(response).to have_http_status(:see_other)
+
+    messages = roster_messages(librarian, "No librarian can take your library shift")
+    expect(messages.count).to eq(1)
+    expect(messages.first.first_post.raw).to include("/library-roster#swap-#{offer_id}", "rejected the offer")
+
+    sign_in(librarian)
+    get "/library-roster", params: { view: "swaps", fragment: "1" }
+    expect(response.body).to include("No one can take your swap", "Everyone eligible to swap or volunteer has rejected this offer.")
+  end
+
+  it "lets a librarian volunteer immediately when an open offer auto-accepts" do
+    volunteer = Fabricate(:user)
+    librarians.add(volunteer)
+    offered = "#{saturday}/Morning"
+    sign_in(admin)
+    schedule_shift(saturday, "Morning", librarian)
+    offer_id = open_swap_offer(librarian, offered, auto_accept: "1")
+
+    sign_in(volunteer)
+    post "/library-roster?view=swaps", params: { operation: "volunteer_offer", id: offer_id }
+    expect(response).to have_http_status(:see_other)
+    expect(response.location).to include("view=swaps")
+    expect(seats_for(offered)).to include(volunteer.id.to_s)
+    expect(seats_for(offered)).not_to include(librarian.id.to_s)
+    expect(stored_roster.offers).to be_empty
+    expect(stored_roster.swaps).to be_empty
+    get "/library-roster", params: { view: "swaps", fragment: "1" }
+    expect(response.body).to include("You volunteered for the shift.")
+
+    sign_in(librarian)
+    get "/library-roster", params: { view: "swaps", fragment: "1" }
+    expect(response.body).to include("Shift covered by #{volunteer.username}", "You gave", "No shift in return")
+  end
+
+  it "does not offer guest volunteers as direct swap targets" do
+    sign_in(admin)
+    post "/library-roster", params: { operation: "add_guest", name: "River" }
+    expect(response).to have_http_status(:see_other)
+    guest_id = stored_roster.guests.key("River")
+    sunday = (Date.iso8601(saturday) + 1).iso8601
+    schedule_shift(saturday, "Morning", librarian)
+    post "/library-roster", params: { operation: "manual_schedule", day: sunday, period: "Morning", user: guest_id }
+    expect(response).to have_http_status(:see_other)
+
+    sign_in(librarian)
+    get "/library-roster", params: { view: "shifts", swap: "#{saturday}/Morning", fragment: "1" }
+    expect(response.body).not_to include('id="direct-swap-target"')
   end
 end
